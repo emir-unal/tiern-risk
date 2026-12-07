@@ -66,14 +66,14 @@ sensitivity: {weeks: float = 4.0, mitigation: false, with_inferred_meters: int =
               delta_meters: int = 69979, with_inferred_margin_eur: int = 394023, verified_only_margin_eur: int = 298791,
               delta_margin_eur: int = 95232, inferred_edges: [str] = ["S11->S02 M_PE100", "S11->S02 M_PP"]}
               # loss (no mitigation) if inferred links are real vs. only verified links exist; null if not relevant
-weather: [ {supplier_id: str, name: str, alert: str, value: float, date: str} ]   **[optional]** affected suppliers only; [] if
-         none/offline; same item shape as GET /weather. *(illustrative: {"S11","Polyvest Petrochemicals","heavy snow",25.0,"2026-12-09"})*
-prices:  [ {material: str, price_eur_t: float, change_pct: float, alert: str} ]   **[optional]** affected materials only; [] if none/offline
+weather: [ {supplier_id: str, name: str, alert: str, value: float, date: str} ]   always present: affected suppliers only; [] if
+         no module yet/none/error/offline/>4 s; same item shape as GET /weather. *(illustrative: {"S11","Polyvest Petrochemicals","heavy snow",25.0,"2026-12-09"})*
+prices:  [ {material: str, price_eur_t: float, change_pct: float, alert: str} ]   always present: affected materials only; [] if no module yet/none/error/offline/>4 s
          *(illustrative: {"M_PE100", 1265.0, 5.4, "PE100 +5.4% in 4 weeks"})*
 ```
 Sources of the optional fields (A, proposed, A confirms): `weather.get_risk(lat:float, lon:float)->[{"alert":str,"value":float,"date":str}]`,
 called per affected supplier (C adds supplier_id/name); `prices.price_alerts()->[{"material","price_eur_t","change_pct","alert"}]`.
-C calls both only if the module exists, with try/except: they can never break `/analyze`.
+C calls both only if the module exists, in a thread pool with try/except and a 4 s budget: they can never break `/analyze`.
 Errors: unknown `news_id` → 404; neither `news_id` nor `text` → 422. `POST /simulate` unknown `supplier_id` → 404.
 
 `POST /chat {"question": str}` → `{"answer": str, "evidence": [str]}` = `chat.answer(question:str)` (A). Answer only from graph/sim/CSV
