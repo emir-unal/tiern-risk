@@ -34,7 +34,8 @@ graph: {nodes: [ {id: str = "S01", name: str = "Rhein Polymer Handel", type: "su
                   tier: int|null = 1 (null for plant/product), lat: float|null = 50.94, lon: float|null = 6.96 (null for product),
                   affected: bool = true} ],                                    # N1: 25 nodes (16 supplier, 2 plant, 7 product)
         edges: [ {src: str = "S11", dst: str = "S02", material: str = "M_PE100", share: float|null = 0.4 (null on plant->product),
-                  verified: bool = false, affected: bool = true, evidence: str = "inferred: customs/shipping data"} ]}  # 41 edges
+                  verified: bool = false, affected: bool = true, evidence: str = "inferred: customs/shipping data"} ],  # 41 edges
+        source: "neo4j"|"csv" = "neo4j"}   # where the impact trace ran; identical result either way (tests/test_graph.py)
 sim_no_mitigation, sim_mitigated: {        # identical keys; straight from sim.simulate(company_id, weeks, mitigate)
   disrupted: [str] = ["S11"]   weeks: float = 4.0   mitigation: bool = false | true
   affected_paths: [ {plant: str = "P_HAM", material: str = "M_PE100", via: str = "S01" (Tier-1 supplier),
