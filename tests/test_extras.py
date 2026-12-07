@@ -26,7 +26,7 @@ class Extras(unittest.TestCase):
     def test_missing_modules_give_empty_lists(self):
         r = analyze_with(None, None)  # None in sys.modules = ImportError
         self.assertEqual((r["weather"], r["prices"]), ([], []))
-        self.assertEqual(r["sim_no_mitigation"]["total_lost_meters"], 182356)
+        self.assertEqual(r["sim_no_mitigation"]["total_lost_meters"], 165181)
 
     def test_working_modules(self):
         alert = {"alert": "heavy snow", "value": 25.0, "date": "2026-12-09"}

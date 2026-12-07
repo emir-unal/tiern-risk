@@ -85,7 +85,7 @@ def simulate(disrupted, weeks, mitigate=True, data=None, extra_days=60):
         # lost inflow & mitigation pool for each material
         lost = {}
         for (pt, m), ps in pieces.items():
-            s = sum(l for l, on in ps if on <= day <= on + weeks * 7)
+            s = sum(l for l, on in ps if on <= day < on + weeks * 7)  # weeks*7 days of lost supply from onset
             lost[(pt, m)] = s * cons[(pt, m)]
         for m in set(m for _, m in lost):
             tot = sum(v for (pt, mm), v in lost.items() if mm == m)

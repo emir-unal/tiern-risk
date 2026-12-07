@@ -37,7 +37,7 @@ OpenAI tokens: runtime LLM calls (event extraction, chat, e-mail). Claude: writi
 2. The graph traces Tier-3 (Rhine Crackers) → Tier-2 (Polyvest) → Tier-1 (Rhein, Baltic) → Hamm/Poznań → products; **the Baltic→Polyvest link is marked "inferred"**.
 3. Stock coverage: Hamm PE100 has about 8 days of full coverage; with partial supply loss, shortage starts around day 26.
 4. 4-week scenario (slider 2/4/8).
-5. Without mitigation: ~182k m lost, ~€394k margin. With mitigation: ~19k m, ~€51k margin + ~€65k extra cost (spot buying). 8 weeks: 663k m → 53k m.
+5. Without mitigation: ~165k m lost, ~€365k margin. With mitigation: ~15k m, ~€40k margin + ~€63k extra cost (spot buying). 8 weeks: 646k m → 53k m.
 6. Alternatives: Gulf/Iberia immediately (no qualification needed, but limited capacity); Adria/Egeus/AsiaPoly need 30–45 days of qualification.
 7. Draft e-mails (availability, price, delivery) + recommendation.
 

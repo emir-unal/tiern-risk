@@ -48,13 +48,14 @@ sim_no_mitigation, sim_mitigated: {        # identical keys; straight from sim.s
   inventory_coverage_days: {"P_HAM/M_PE100": float = 8.0, ...}            # full-coverage days, affected pairs only
   first_shortage_day: {"P_HAM/M_PE100": int = 26, ...}                    # mitigated: {"P_HAM/M_PE100": 38}; missing key = no shortage
   first_safety_stock_breach_day: {"P_HAM/M_PE100": int = 18, ...}
-  stock_t_by_day: {"P_HAM/M_PE100": [float] = [382.9, 382.9, ...]}       day 0..weeks*7+60, same keys as coverage (runway chart)
+  stock_t_by_day: {"P_HAM/M_PE100": [float] = [382.9, 382.9, ...]}       day 0..weeks*7+60, same keys as coverage (runway chart);
+                                                                          # supply is lost on days [onset, onset + weeks*7)
   inferred_links_used: [str] = ["S11->S02 M_PE100", "S11->S02 M_PP"]      # inferred edges that carry loss in this scenario
-  affected_products: [ {product: str = "PE100-110", plant: str = "P_HAM", lost_meters: int = 94239,
-                        lost_margin_eur: int = 197902, lost_revenue_eur: int = 867001} ]   # sorted by lost margin, desc
-  total_lost_meters: int = 182356 (mitigated 19024)   total_lost_margin_eur: int = 394023 (50582)
-  total_lost_revenue_eur: int = 1783937 (229857)      mitigation_extra_cost_eur: int = 0 (64954)
-  mitigation_volumes_t: {"M_PE100<-S08": int = 307, ...}                  # {} without mitigation
+  affected_products: [ {product: str = "PE100-110", plant: str = "P_HAM", lost_meters: int = 88625,
+                        lost_margin_eur: int = 186112, lost_revenue_eur: int = 815350} ]   # sorted by lost margin, desc
+  total_lost_meters: int = 165181 (mitigated 14941)   total_lost_margin_eur: int = 365367 (39725)
+  total_lost_revenue_eur: int = 1655036 (180522)      mitigation_extra_cost_eur: int = 0 (62754)
+  mitigation_volumes_t: {"M_PE100<-S08": int = 297, ...}                  # {} without mitigation
 }
 alternatives: [ {supplier_id: str = "S08", name: str = "Gulf Polymers Trading", material: str = "M_PP",
                  spare_t_per_month: float = 200.0, price_eur_t: float = 1150.0, lead_days: int = 9, qualification_days: int = 0,
@@ -65,20 +66,20 @@ emails: [ {supplier_id: str = "S08", material: str = "M_PP" (first of materials)
          # in rank order; draft_email(supplier_id, "M_PP,M_PE100", ...) gets them comma separated. Drafts only, never sent
 assumptions: [str] = ["All companies, plants and numbers are synthetic (gen_data.py).", ...,
                       "Inferred (unverified) link used: S11 -> S02 M_PE100 share 40% (inferred: customs/shipping data)"]
-scenario_table: [ {weeks: float = 4, mitigation: bool = false, total_lost_meters: int = 182356, total_lost_margin_eur: int = 394023,
-                   total_lost_revenue_eur: int = 1783937, mitigation_extra_cost_eur: int = 0,
+scenario_table: [ {weeks: float = 4, mitigation: bool = false, total_lost_meters: int = 165181, total_lost_margin_eur: int = 365367,
+                   total_lost_revenue_eur: int = 1655036, mitigation_extra_cost_eur: int = 0,
                    first_shortage_day: {"P_HAM/M_PE100": 26, ...}} ]    # 6 rows: weeks 2/4/8 x mitigation false/true; null if not relevant
-sensitivity: {weeks: float = 4.0, mitigation: false, with_inferred_meters: int = 182356, verified_only_meters: int = 112377,
-              delta_meters: int = 69979, with_inferred_margin_eur: int = 394023, verified_only_margin_eur: int = 298791,
-              delta_margin_eur: int = 95232, inferred_edges: [str] = ["S11->S02 M_PE100", "S11->S02 M_PP"]}
+sensitivity: {weeks: float = 4.0, mitigation: false, with_inferred_meters: int = 165181, verified_only_meters: int = 105152,
+              delta_meters: int = 60029, with_inferred_margin_eur: int = 365367, verified_only_margin_eur: int = 279581,
+              delta_margin_eur: int = 85786, inferred_edges: [str] = ["S11->S02 M_PE100", "S11->S02 M_PP"]}
               # loss (no mitigation) if inferred links are real vs. only verified links exist; null if not relevant
 weather: [ {supplier_id: str, name: str, alert: str, value: float, date: str} ]   always present: affected suppliers only; [] if
          no module yet/none/error/offline/>4 s; item = a weather.site_alerts item + supplier_id, name. *(illustrative: {"S11","Polyvest Petrochemicals","heavy snow",25.0,"2026-12-09"})*
 prices:  [ {material: str, price_eur_t: float, change_pct: float, alert: str} ]   always present: affected materials only; [] if no module yet/none/error/offline/>4 s
          *(illustrative: {"M_PE100", 1265.0, 5.4, "PE100 +5.4% in 4 weeks"})*
-recommendation: str|null = "Order from Gulf Polymers Trading (S08): 307 t PE100 + 201 t PP, ready in 9 days; Iberia Resins (S09):
-                242 t PE100 + 54 t PP, ready in 10 days. This cuts the lost margin from €394,023 to €50,582 (€343,441 avoided)
-                for €64,954 extra purchasing cost; remaining shortage from P_HAM/M_PE100 day 38."
+recommendation: str|null = "Order from Gulf Polymers Trading (S08): 297 t PE100 + 195 t PP, ready in 9 days; Iberia Resins (S09):
+                233 t PE100 + 52 t PP, ready in 10 days. This cuts the lost margin from €365,367 to €39,725 (€325,642 avoided)
+                for €62,754 extra purchasing cost; remaining shortage from P_HAM/M_PE100 day 38."
                 # no LLM: tons = sim_mitigated.mitigation_volumes_t, days = alternatives.ready_in_days, € = sim totals;
                 # suppliers by ready day; flags "(needs qualification)" / "(upstream risk ...)"; null if not relevant.
                 # No production loss: "No production loss and no safety-stock breach expected ..." or, if safety stock
@@ -91,7 +92,7 @@ Errors: unknown `news_id` → 404; neither `news_id` nor a non-blank `text` → 
 
 `POST /chat {"question": str}` → `{"answer": str, "evidence": [str]}` = `chat.answer(question:str)` (A). Answer only from graph/sim/CSV
 results; anything else → say "unknown". `evidence` = where each figure came from, e.g. `["sim.simulate('S11', 4, mitigate=False)",
-"PE100-110 @ P_HAM: 94,239 m lost"]`. Never raises: on LLM error/timeout return a grounded template answer.
+"PE100-110 @ P_HAM: 88,625 m lost"]`. Never raises: on LLM error/timeout return a grounded template answer.
 
 ## Rules
 - Python 3.11+, no extra frameworks beyond requirements.txt. Secrets only via env (`.env`, never commit): `OPENAI_API_KEY`, `NEO4J_URI`, `NEO4J_USER`, `NEO4J_PASSWORD`.

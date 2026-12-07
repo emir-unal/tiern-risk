@@ -54,12 +54,12 @@ class Invariants(unittest.TestCase):
 
 
 class N1Numbers(unittest.TestCase):
-    """PLAN.md demo figures: a change here must be deliberate."""
+    """Demo figures (README.md, CLAUDE.md CONTRACT, DEMO.md): a change here must be deliberate."""
 
     def test_polyvest_4_weeks(self):
         a, b = run("S11", 4), run("S11", 4, True)
-        self.assertEqual((a["total_lost_meters"], a["total_lost_margin_eur"]), (182356, 394023))
-        self.assertEqual((b["total_lost_meters"], b["total_lost_margin_eur"], b["mitigation_extra_cost_eur"]), (19024, 50582, 64954))
+        self.assertEqual((a["total_lost_meters"], a["total_lost_margin_eur"]), (165181, 365367))
+        self.assertEqual((b["total_lost_meters"], b["total_lost_margin_eur"], b["mitigation_extra_cost_eur"]), (14941, 39725, 62754))
         self.assertEqual(a["inventory_coverage_days"]["P_HAM/M_PE100"], 8.0)
         self.assertEqual(a["first_shortage_day"]["P_HAM/M_PE100"], 26)
 
@@ -100,6 +100,24 @@ class StockSeries(unittest.TestCase):
                             self.assertEqual(s[r["first_shortage_day"][k]], 0.0)
 
 
+    def test_supply_is_lost_for_exactly_weeks_times_7_days(self):
+        """Off-by-one guard: each loss lasts [onset, onset + weeks*7), i.e. 28 days for 4 weeks, not 29.
+        Counted as the days the stock falls, on pairs that never run out (a shortage clips the series at 0)."""
+        for sid in SUPPLIERS:
+            for w in WEEKS:
+                r = run(sid, w)
+                for k, s in r["stock_t_by_day"].items():
+                    if k in r["first_shortage_day"]:
+                        continue
+                    plant, mat = k.split("/")
+                    onsets = {p["onset_day"] for p in r["affected_paths"] if (p["plant"], p["material"]) == (plant, mat)}
+                    expected = set().union(*(range(on, on + w * 7) for on in onsets))
+                    prev = [round(float(DATA[2][(plant, mat)]["stock_t"]), 1)] + s[:-1]
+                    falling = {d for d, (a, b) in enumerate(zip(prev, s)) if b < a}
+                    with self.subTest(sid=sid, weeks=w, pair=k):
+                        self.assertEqual(falling, expected)
+
+
 class Tables(unittest.TestCase):
     def test_scenario_table(self):
         rows = sim.scenario_table("S11", DATA)
@@ -111,7 +129,7 @@ class Tables(unittest.TestCase):
 
     def test_sensitivity_n1(self):
         s = sim.sensitivity("S11", 4, DATA)
-        self.assertEqual((s["with_inferred_meters"], s["verified_only_meters"], s["delta_meters"]), (182356, 112377, 69979))
+        self.assertEqual((s["with_inferred_meters"], s["verified_only_meters"], s["delta_meters"]), (165181, 105152, 60029))
         self.assertEqual(s["delta_margin_eur"], s["with_inferred_margin_eur"] - s["verified_only_margin_eur"])
         self.assertEqual(s["inferred_edges"], ["S11->S02 M_PE100", "S11->S02 M_PP"])
 
