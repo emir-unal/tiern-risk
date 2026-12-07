@@ -82,6 +82,36 @@ class BadInput(unittest.TestCase):
         self.assertEqual(analyze(news_id="N1", weeks=0.5)["sim_no_mitigation"]["weeks"], 0.5)
 
 
+class Signals(unittest.TestCase):
+    """GET /signals: weather at every site and World Bank prices without any news event."""
+
+    def test_offline_and_without_modules_both_parts_are_empty(self):
+        with mock.patch.dict(sys.modules, OFFLINE):
+            self.assertEqual(api.signals_endpoint(), {"weather": [], "market": []})
+
+    def test_every_site_checked_and_linked_to_products(self):
+        from types import SimpleNamespace
+        storm = SimpleNamespace(site_alerts=lambda lat, lon: [{"alert": "Strong wind: 90 km/h gusts on 2026-12-09",
+                                                               "value": 90.0, "date": "2026-12-09", "source": "open-meteo"}])
+        with mock.patch.dict(sys.modules, {"backend.weather": storm}):
+            r = json.loads(json.dumps(api.signals_endpoint(), allow_nan=False))
+        by_site = {w["site_id"]: w for w in r["weather"]}
+        self.assertEqual(set(by_site), set(api.SUPPLIERS) | set(api.PLANTS))  # every supplier and plant site
+        affected = [n["id"] for n in api.graph.get_graph(["S11"])["nodes"] if n["type"] == "product" and n["affected"]]
+        self.assertEqual((by_site["S11"]["products"], by_site["S11"]["tier"]), (affected, 2))
+        self.assertEqual(by_site["P_HAM"]["products"], [p["id"] for p in api.DATA[3] if p["plant"] == "P_HAM"])
+        self.assertIsNone(by_site["P_HAM"]["tier"])
+        for m in r["market"]:  # real World Bank snapshot; products = BOM uses a driven material
+            self.assertEqual(m["products"], [p for p in api.graph.BOM if set(api.graph.BOM[p]) & set(m["drives"])])
+        self.assertEqual({m["commodity"] for m in r["market"]}, {"Crude oil, Brent", "Natural gas, Europe"})
+
+    def test_a_failing_source_never_breaks_it(self):
+        from types import SimpleNamespace
+        broken = SimpleNamespace(site_alerts=lambda lat, lon: 1 / 0)
+        with mock.patch.dict(sys.modules, {"backend.weather": broken}):
+            self.assertEqual(api.signals_endpoint()["weather"], [])
+
+
 class Trace(unittest.TestCase):
     def test_trace_endpoint(self):
         t = api.trace_endpoint("PP-DR-200")
