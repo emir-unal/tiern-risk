@@ -120,6 +120,16 @@ class MailDraft(unittest.TestCase):
         self.assertIn("PE100 granulate", e["body"])
         self.assertIn("PP copolymer granulate", e["body"])
 
+    def test_comma_list_as_api_sends_it(self):
+        e = self.m.draft_email("S08", " M_PP , M_PE100 ,M_PP", 4, self.CTX)  # spaces + duplicate
+        self.assertEqual(e, self.m.draft_email("S08", "M_PP,M_PE100", 4, self.CTX))
+        self.assertEqual(e["body"].count("PP copolymer granulate:"), 1)
+        self.assertLess(e["body"].index("PP copolymer"), e["body"].index("PE100 granulate"))  # rank order kept
+        for sup, mats in (("S99", "M_XX"), ("S08", "M_PE100,M_FOO"), ("S08", ""), ("S08", None)):
+            with self.subTest(sup=sup, mats=mats):
+                d = self.m.draft_email(sup, mats, 4, self.CTX)
+                self.assertTrue(d["subject"] and "not an order" in d["body"])
+
     def test_no_context_still_drafts(self):
         e = self.m.draft_email("S08", "M_PE100", 2, {})
         self.assertTrue(e["subject"] and "300 t/month" in e["body"])

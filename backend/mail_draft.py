@@ -64,7 +64,8 @@ def _facts(supplier_id, material_id, weeks, context):
 
 def template_email(supplier_id: str, material_id: str, weeks: float, context: dict) -> dict:
     sup = SUPPLIERS.get(supplier_id, {}).get("name", supplier_id)
-    facts = [_facts(supplier_id, m, weeks, context) for m in material_id.split(",") if m]
+    mats = list(dict.fromkeys(m.strip() for m in str(material_id or "").split(",") if m.strip()))  # "M_PP, M_PE100"
+    facts = [_facts(supplier_id, m, weeks, context) for m in mats]
     plants = sorted({p for f in facts for p in f["plants"]}) or ["P_HAM", "P_POZ"]
     sites = " and ".join(f"{PLANTS[p]['name']} ({PLANTS[p]['country']})" for p in plants if p in PLANTS)
     lines = []
@@ -73,7 +74,7 @@ def template_email(supplier_id: str, material_id: str, weeks: float, context: di
         due = f", delivered by {f['due']:%Y-%m-%d}" if f["due"] else ""
         lines.append(f"- {f['name']}: {qty}{due}")
     docs = any(f["qualification"] for f in facts)
-    names = ", ".join(f["name"] for f in facts)
+    names = ", ".join(f["name"] for f in facts) or "additional material"
     body = (
         f"Dear {sup} team,\n\n"
         f"Due to a supply disruption at one of our upstream suppliers, {COMPANY} is sourcing additional volumes "
