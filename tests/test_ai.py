@@ -3,6 +3,7 @@ the LLM and Open-Meteo are replaced by fakes. Run from the repo root: python -m 
 """
 import json
 import os
+import re
 import unittest
 from datetime import date, timedelta
 from unittest import mock
@@ -133,12 +134,17 @@ class MailDraft(unittest.TestCase):
 
     def test_no_context_still_drafts(self):
         e = self.m.draft_email("S08", "M_PE100", 2, {})
-        self.assertTrue(e["subject"] and "300 t/month" in e["body"])
+        spare = self.m.ALTS[("S08", "M_PE100")]["spare_t_per_month"]  # from alternatives.csv, not hard-coded
+        self.assertTrue(e["subject"] and f"{spare} t/month" in e["body"])
 
     def test_llm_polish_accepted_only_if_numbers_unchanged(self):
         t = self.m.template_email("S08", "M_PE100", 4, self.CTX)
         good = {"subject": t["subject"], "body": t["body"].replace("Dear", "Hello")}
-        bad = {"subject": t["subject"], "body": t["body"].replace("307 t", "350 t")}
+        first = re.search(r"(\d+(?:[.,]\d+)*)\s*t\b", t["body"])  # first tonnage, whatever the sim says
+        self.assertIsNotNone(first, "template has no tonnage to tamper with")
+        tampered = int(first.group(1).replace(",", "")) + 53
+        bad = {"subject": t["subject"], "body": t["body"][:first.start(1)] + f"{tampered:,}" + t["body"][first.end(1):]}
+        self.assertNotEqual(bad["body"], t["body"])  # the tamper must really change a figure
         with fake_llm(good):
             self.assertTrue(self.m.draft_email("S08", "M_PE100", 4, self.CTX)["body"].startswith("Hello"))
         for reply in (bad, {"subject": 1}, ValueError("x"), None):
@@ -183,7 +189,9 @@ class Chat(unittest.TestCase):
         self.assertEqual(r["evidence"], [])
 
     def test_llm_summary_rejected_if_it_invents_numbers(self):
-        with fake_llm({"answer": "Rhein outage costs EUR 999,999 margin."}):
+        invented = "999,999"
+        self.assertNotIn(invented, "\n".join(self.c.answer(self.Q)["verified_facts"]))  # really not a sim figure
+        with fake_llm({"answer": f"Rhein outage costs EUR {invented} margin."}):
             self.assertFalse(self.c.answer(self.Q)["answer"].startswith("Rhein outage"))
         lost = f"{sim.simulate('S01', 4, mitigate=False)['total_lost_meters']:,}"
         with fake_llm({"answer": f"About {lost} m of pipe would be lost without mitigation."}):
@@ -309,9 +317,15 @@ class Prices(unittest.TestCase):
         from backend import prices
         a = {r["material"]: r for r in prices.price_alerts()}
         self.assertTrue(all(set(r) == {"material", "price_eur_t", "change_pct", "alert"} for r in a.values()))
-        self.assertEqual((a["M_PE100"]["change_pct"], a["M_PE100"]["price_eur_t"]), (20.0, 1440.0))
-        self.assertEqual(a["M_PE100"]["alert"], "PE100 granulate +20% in 11 weeks (illustrative)")
-        self.assertEqual((a["M_ETH"]["change_pct"], a["M_ETH"]["alert"]), (9.0, ""))
+        for m, series in prices.load().items():  # expected values from data/prices.csv, not hard-coded
+            first, last = series[0][1], series[-1][1]
+            pct = round((last - first) / first * 100, 1)
+            self.assertEqual((a[m]["change_pct"], a[m]["price_eur_t"]), (pct, last), m)
+            self.assertEqual(bool(a[m]["alert"]), abs(pct) > prices.ALERT_PCT, m)
+        self.assertTrue(a["M_PE100"]["alert"])  # demo needs the alert on the N1 material
+        self.assertIn("PE100 granulate", a["M_PE100"]["alert"])
+        self.assertIn("illustrative", a["M_PE100"]["alert"])
+        self.assertFalse(a["M_ETH"]["alert"])
 
     def test_n1_analyze_shows_pe100_price_alert(self):
         from backend import api, weather
