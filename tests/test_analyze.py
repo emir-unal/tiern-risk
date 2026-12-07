@@ -6,6 +6,7 @@ import os
 import re
 import time
 import unittest
+from unittest import mock
 
 os.environ.pop("OPENAI_API_KEY", None)
 os.environ.pop("NEO4J_URI", None)
@@ -148,6 +149,13 @@ class Errors(unittest.TestCase):
             with self.assertRaises(api.HTTPException) as cm:
                 call()
             self.assertEqual(cm.exception.status_code, 404)
+
+    def test_internal_error_is_500_not_404(self):
+        with mock.patch.object(api.sim, "simulate", side_effect=KeyError("P_XYZ")):
+            with self.assertRaises(api.HTTPException) as cm:
+                api.analyze_endpoint(api.AnalyzeReq(news_id="N1"))
+        self.assertEqual(cm.exception.status_code, 500)
+        self.assertIn("KeyError", cm.exception.detail)
 
 
 if __name__ == "__main__":

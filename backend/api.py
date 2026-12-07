@@ -125,7 +125,7 @@ def extras(g: dict, materials: set[str]) -> tuple[list, list]:
 
 def analyze(news_id: str | None = None, text: str | None = None, weeks: float | None = None) -> dict:
     if text is None:
-        n = NEWS[news_id]  # KeyError -> 404 in the endpoint
+        n = NEWS[news_id]  # the endpoint checks news_id first (404)
         text = f"{n['headline']}. {n['body']}"
     try:
         ev = events.extract_event(text)
@@ -176,10 +176,12 @@ def news():
 def analyze_endpoint(req: AnalyzeReq):
     if not req.news_id and not req.text:
         raise HTTPException(422, "give news_id or text")
+    if not req.text and req.news_id not in NEWS:
+        raise HTTPException(404, f"unknown news_id {req.news_id}")
     try:
         return analyze(req.news_id, req.text, req.weeks)
-    except KeyError:
-        raise HTTPException(404, f"unknown news_id {req.news_id}")
+    except Exception as e:  # a bug, not bad input: say what broke instead of a misleading 404
+        raise HTTPException(500, f"analyze failed: {type(e).__name__}: {e}") from e
 
 
 @app.post("/simulate")

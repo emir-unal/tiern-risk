@@ -82,7 +82,7 @@ recommendation: str|null = "Order from Gulf Polymers Trading (S08): 307 t PE100 
 Sources of the optional fields (A): `weather.site_alerts(lat:float, lon:float)->[{"alert":str,"value":float,"date":str}]`,
 called per affected supplier (C adds supplier_id/name); `prices.price_alerts()->[{"material","price_eur_t","change_pct","alert"}]`.
 C calls both only if the module exists, in a thread pool with try/except and a 4 s budget: they can never break `/analyze`.
-Errors: unknown `news_id` → 404; neither `news_id` nor `text` → 422. `POST /simulate` unknown `supplier_id` → 404.
+Errors: unknown `news_id` → 404; neither `news_id` nor `text` → 422; any other failure in `/analyze` → 500 `"analyze failed: <Exception>: <msg>"`. `POST /simulate` unknown `supplier_id` → 404.
 
 `POST /chat {"question": str}` → `{"answer": str, "evidence": [str]}` = `chat.answer(question:str)` (A). Answer only from graph/sim/CSV
 results; anything else → say "unknown". `evidence` = where each figure came from, e.g. `["sim.simulate('S11', 4, mitigate=False)",
