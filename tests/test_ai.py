@@ -54,7 +54,7 @@ class ExtractEventLLM(unittest.TestCase):
         self.assertEqual((ev["relevant"], ev["company_id"], ev["weeks"], ev["materials"]), (True, "S11", 4.0, ["M_PE100", "M_PP"]))
         self.assertEqual(ev["confidence"], 0.9)
         self.assertIn("LLM", ev["rationale"])
-        self.assertIn("Antwerp", ev["rationale"])
+        self.assertNotIn("[", ev["rationale"])  # no raw "[event_type ..., location ...]" tail
 
     def test_fuzzy_supplier_name(self):
         with fake_llm(dict(self.N1_LLM, supplier="Polyvest Petrochemical NV")):
@@ -219,7 +219,8 @@ class Chat(unittest.TestCase):
             self.assertIn(s, r["answer"])
         nomit = sim.simulate("S01", 4, mitigate=False)
         self.assertIn(f"{nomit['total_lost_meters']:,} m", r["answer"])
-        self.assertIn(f"EUR {nomit['total_lost_margin_eur']:,}", r["answer"])
+        self.assertIn(f"€{nomit['total_lost_margin_eur']:,}", r["answer"])
+        self.assertNotIn("EUR", r["answer"])
         self.assertIn("sim.simulate('S01', 4, mitigate=False)", r["evidence"])
         self.assertTrue(any("Polyvest" in f for f in r["verified_facts"]))  # Rhein's own upstream
 

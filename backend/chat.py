@@ -134,9 +134,9 @@ def scenario_facts(sid: str, weeks: float) -> dict:
         facts.append(f"Without mitigation, {_pair(k)} runs out on day {d}.")
     if nomit["affected_paths"]:
         facts.append(f"Without mitigation: {nomit['total_lost_meters']:,} m of pipe lost, "
-                     f"EUR {nomit['total_lost_margin_eur']:,} margin, EUR {nomit['total_lost_revenue_eur']:,} revenue.")
+                     f"€{nomit['total_lost_margin_eur']:,} margin, €{nomit['total_lost_revenue_eur']:,} revenue.")
         facts.append(f"With mitigation (alternative suppliers): {mit['total_lost_meters']:,} m lost, "
-                     f"EUR {mit['total_lost_margin_eur']:,} margin, EUR {mit['mitigation_extra_cost_eur']:,} extra purchase cost.")
+                     f"€{mit['total_lost_margin_eur']:,} margin, €{mit['mitigation_extra_cost_eur']:,} extra purchase cost.")
         for p in nomit["affected_products"][:3]:
             facts.append(f"Most affected: {p['product']} at {PLANTS.get(p['plant'], p['plant'])}, "
                          f"{p['lost_meters']:,} m lost without mitigation.")

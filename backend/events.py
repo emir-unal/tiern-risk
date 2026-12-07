@@ -173,9 +173,7 @@ def _llm_event(text: str) -> dict | None:
     relevant = (bool(j.get("relevant")) and sup is not None and weeks >= MIN_WEEKS and conf >= MIN_LLM_CONFIDENCE
                 and not all_clear)
     mats = sorted(OUT_MATS[sup["id"]]) if relevant else []
-    details = ", ".join(f"{k} {j[k]}" for k in ("event_type", "location", "material") if j.get(k))
     why = f"LLM ({LLM_MODEL}): {j.get('rationale') or ''}".strip()
-    why += f" [{details}]" if details else ""
     if all_clear and j.get("relevant"):
         why += " Overruled: all-clear / non-disruptive news (restart, drill, no plans, ...)."
     elif j.get("supplier") and not sup:
