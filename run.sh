@@ -2,6 +2,7 @@
 # One command for the demo: ./run.sh                 (uses .env if present: OpenAI key, Neo4j)
 #                             ./run.sh --offline       (ignores keys and Neo4j: keyword extraction + CSV graph)
 #                             ./run.sh --demo-weather  (WEATHER_DEMO=1: one ILLUSTRATIVE storm alert at Polyvest, Antwerp)
+#                             NEWS_LIVE=1 ./run.sh     (adds live Google News RSS headlines to the risk feed)
 # Flags combine, e.g. ./run.sh --offline --demo-weather
 # Creates/uses .venv, installs requirements, starts the API (:8000) and the dashboard (:8501). Ctrl-C stops both.
 set -euo pipefail
@@ -42,8 +43,8 @@ fi
 
 # secrets: only from .env, never printed
 if [ "$OFFLINE" = 1 ]; then
-  unset OPENAI_API_KEY NEO4J_URI NEO4J_USER NEO4J_USERNAME NEO4J_PASSWORD
-  echo "Offline mode: keyword extraction, CSV graph"
+  unset OPENAI_API_KEY NEO4J_URI NEO4J_USER NEO4J_USERNAME NEO4J_PASSWORD NEWS_LIVE
+  echo "Offline mode: keyword extraction, CSV graph, no live news"
 elif [ -f .env ]; then
   set -a; . ./.env; set +a
 fi
@@ -64,7 +65,7 @@ trap 'exit 130' INT TERM
 .venv/bin/uvicorn backend.api:app --port "$API_PORT" > .venv/logs/api.log 2>&1 &
 PIDS="$!"
 API_URL="http://localhost:$API_PORT" .venv/bin/streamlit run app/app.py --server.port "$UI_PORT" --server.headless true \
-  --browser.gatherUsageStats false --runner.magicEnabled false > .venv/logs/dashboard.log 2>&1 &
+  --browser.gatherUsageStats false --runner.magicEnabled false --client.toolbarMode minimal > .venv/logs/dashboard.log 2>&1 &
 PIDS="$PIDS $!"
 
 printf "Starting"
