@@ -14,29 +14,58 @@ with open(os.path.join(D, "supply_edges.csv")) as f:
     for r in csv.DictReader(f):
         OUT_MATS[r["src"]].add(r["material"])
 
-DISRUPTION = re.compile(r"\b(halt\w*|shut\w*|fire|explosion|outage|force majeure|fault|stoppage|closure|insolven\w*)\b", re.I)
-WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "ten": 10, "twelve": 12}
-NUM = r"(\d+(?:\.\d+)?|" + "|".join(WORDS) + r")"
-WEEKS = re.compile(r"\b" + NUM + r"[\s-]+weeks?\b", re.I)
-DAYS = re.compile(r"\b" + NUM + r"[\s-]+days?\b", re.I)
+DISRUPTION = re.compile(
+    r"\b(halt\w*|shut\w*|stop\w*|fire|explosion|outage|force majeure|fault|stoppage|closure|insolven\w*|strik\w*|walkout"
+    r"|flood\w*|bankrupt\w*"
+    # German: fire, strike, flood, standstill, stopped, closed, interrupted, failure, breakdown, bankruptcy
+    r"|brand|feuer|streik\w*|hochwasser|überschwemm\w*|steh\w* still|stillstand\w*|stillgelegt|stilllegung"
+    r"|gestoppt|geschlossen|unterbroch\w*|ausfall\w*|störung|havarie|konkurs)\b", re.I)
+WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+         "twelve": 12, "fourteen": 14, "a": 1, "an": 1,
+         "ein": 1, "eine": 1, "einen": 1, "einem": 1, "zwei": 2, "drei": 3, "vier": 4, "fünf": 5, "sechs": 6,
+         "sieben": 7, "acht": 8, "neun": 9, "zehn": 10, "zwölf": 12, "vierzehn": 14}
+NUM = r"(\d+(?:[.,]\d+)?|" + "|".join(sorted(WORDS, key=len, reverse=True)) + r")"
+WEEKS = re.compile(r"\b" + NUM + r"[\s-]+(?:weeks?|wochen|woche)\b", re.I)
+DAYS = re.compile(r"\b" + NUM + r"[\s-]+(?:days?|tagen?|tag)\b", re.I)
+MONTHS = re.compile(r"\b" + NUM + r"[\s-]+(?:months?|monaten?|monat)\b", re.I)
+WEEKS_PER_MONTH = 52 / 12
 DEFAULT_WEEKS = 4.0  # assumption when the text names no duration
 MIN_WEEKS = 1.0  # shorter outages are absorbed by supplier buffers + plant stock (assumption)
+# Short names ("Polyvest") also match; first words that are regions or generic words never match alone.
+GENERIC_FIRST = {"rhein", "rhine", "baltic", "nordic", "gulf", "iberia", "salt", "alpen", "silesia", "adria", "asiapoly"}
+ALIASES = [(re.compile(rf"\b{re.escape(s['name'].split()[0])}\b", re.I), s) for s in SUPPLIERS
+           if s["name"].split()[0].lower() not in GENERIC_FIRST and len(s["name"].split()) > 1]
 
 
 def _num(s):
-    return float(WORDS.get(s.lower(), s))
+    return float(WORDS.get(s.lower(), s.replace(",", ".")))
+
+
+def duration_weeks(text: str):
+    """Outage length stated in the text, in weeks (weeks, days or months; English or German), else None."""
+    for rx, factor in ((WEEKS, 1), (DAYS, 1 / 7), (MONTHS, WEEKS_PER_MONTH)):
+        m = rx.search(text)
+        if m:
+            return _num(m.group(1)) * factor
+    return None
+
+
+def find_supplier(text: str):
+    """Full supplier name first, then a distinctive short name (word boundary, so 'Polyvesta' is not 'Polyvest')."""
+    low = text.lower()
+    return next((s for s in SUPPLIERS if s["name"].lower() in low), None) or \
+        next((s for rx, s in ALIASES if rx.search(text)), None)
 
 
 def keyword_event(text: str) -> dict:
-    low = text.lower()
-    sup = next((s for s in SUPPLIERS if s["name"].lower() in low), None)
+    sup = find_supplier(text)
     kw = DISRUPTION.search(text)
-    w, d = WEEKS.search(text), DAYS.search(text)
-    weeks = _num(w.group(1)) if w else _num(d.group(1)) / 7 if d else DEFAULT_WEEKS
+    stated = duration_weeks(text)
+    weeks = stated if stated is not None else DEFAULT_WEEKS
     relevant = bool(sup and kw and weeks >= MIN_WEEKS)
     if relevant:
         why = f"Keyword match (no LLM): supplier '{sup['name']}', disruption '{kw.group(0)}', outage {weeks:g} weeks"
-        why += "" if (w or d) else " (default, not stated in text)"
+        why += "" if stated is not None else " (default, not stated in text)"
     elif sup and kw:
         why = f"Keyword match (no LLM): '{sup['name']}' disruption lasts {weeks * 7:g} day(s), under {MIN_WEEKS:g} week, so buffer stock absorbs it"
     elif sup:

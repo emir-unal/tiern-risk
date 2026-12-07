@@ -8,6 +8,7 @@ from datetime import date, timedelta
 from unittest import mock
 
 os.environ.pop("OPENAI_API_KEY", None)
+os.environ.pop("WEATHER_DEMO", None)
 
 import sim  # noqa: E402
 from backend import events  # noqa: E402
@@ -236,7 +237,7 @@ class Weather(unittest.TestCase):
             r = self.w.get_risk(51.2, 4.4)
         self.assertIsInstance(r, list)
         self.assertTrue(r)
-        self.assertTrue(all(set(x) == {"alert", "value", "date"} for x in r))
+        self.assertTrue(all(set(x) == {"alert", "value", "date", "source"} and x["source"] == "open-meteo" for x in r))
         self.assertIs(self.w.site_alerts, self.w.get_risk)
 
     def test_offline_without_cache(self):
@@ -264,6 +265,23 @@ class Weather(unittest.TestCase):
             self.assertEqual(self.w.alerts(51.2, 4.4)[0], "open-meteo")
         get.assert_not_called()
 
+    def test_demo_mode_adds_one_illustrative_alert(self):
+        from backend import api
+        with self.offline(), mock.patch.dict(os.environ, {"WEATHER_DEMO": "1"}):
+            self.assertEqual(self.w.site_alerts(50.94, 6.96), [])  # other sites: nothing invented
+            demo = self.w.site_alerts(*self.w.DEMO_SITE)
+            r = api.analyze("N1")
+        self.assertEqual(len(demo), 1)
+        self.assertEqual(demo[0]["source"], "illustrative")
+        self.assertIn("ILLUSTRATIVE", demo[0]["alert"])
+        self.assertGreater(demo[0]["value"], self.w.STRONG_WIND_GUST_KMH)
+        self.assertEqual([(x["supplier_id"], x["source"]) for x in r["weather"]], [(self.w.DEMO_SUPPLIER, "illustrative")])
+
+    def test_demo_off_by_default(self):
+        for val in ("", "0", "false"):
+            with self.subTest(val), self.offline(), mock.patch.dict(os.environ, {"WEATHER_DEMO": val}):
+                self.assertEqual(self.w.site_alerts(*self.w.DEMO_SITE), [])
+
     def test_analyze_serves_weather_for_affected_suppliers(self):
         from backend import api
         self.DAILY = dict(self.DAILY, time=[str(date.today() + timedelta(days=i)) for i in range(3)])
@@ -271,7 +289,7 @@ class Weather(unittest.TestCase):
             r = api.analyze("N1")
         self.assertTrue(r["weather"])
         self.assertIn("S11", {x["supplier_id"] for x in r["weather"]})
-        self.assertTrue(all(set(x) == {"supplier_id", "name", "alert", "value", "date"} for x in r["weather"]))
+        self.assertTrue(all(set(x) == {"supplier_id", "name", "alert", "value", "date", "source"} for x in r["weather"]))
         with self.offline():
             self.w._offline_until = 0.0
             with mock.patch.object(self.w, "CACHE_FILE", os.path.join(self.tmp.name, "empty.json")):
@@ -301,6 +319,105 @@ class Prices(unittest.TestCase):
             r = api.analyze("N1")
         self.assertEqual([(p["material"], bool(p["alert"])) for p in r["prices"]], [("M_PE100", True)])
         self.assertEqual(r["weather"], [])  # offline, no cache
+
+
+class KeywordPhrasings(unittest.TestCase):
+    """Custom text a jury may type: English/German names, event words and durations (keyword fallback, no LLM)."""
+    RELEVANT = [
+        ("Force majeure declared by Polyvest Petrochemicals in Antwerp for two weeks", "S11", 2),
+        ("Brand bei Rhine Crackers in Rotterdam: Anlage steht zwei Wochen still", "S16", 2),
+        ("Polyvest Petrochemicals files for insolvency; production stopped for a month", "S11", 4.33),
+        ("Streik bei Baltic Refinery in Danzig, Produktion für 14 Tage unterbrochen", "S17", 2),
+        ("Fire at Nordlyst Polyolefins Stenungsund plant, outage of 14 days", "S12", 2),
+        ("Rhein Polymer Handel Köln: Lager nach Hochwasser drei Wochen geschlossen", "S01", 3),
+        ("Strike at Baltic Compounds in Gdansk expected to last a month", "S02", 4.33),
+        ("Vinylis Chemicals meldet Insolvenz, Werk Schkopau steht für zwei Wochen still", "S13", 2),
+        ("Explosion at Carbonex Hanau; restart expected in 3 weeks", "S14", 3),
+        ("Polyvest: Feuer im Werk Antwerpen, Stillstand vier Wochen", "S11", 4),
+        ("Polyvest Petrochemicals Antwerpen: Produktion wegen Störung für 10 Tage gestoppt", "S11", 1.43),
+    ]
+    NOISE = [
+        "Polyvesta Foods recalls yoghurt for two weeks after fire",  # look-alike name
+        "Floods in Silesia close roads for two weeks",  # region = first word of 'Silesia Resins'
+        "Baltic Sea storm: ferries stop for a week",
+        "Rhine water level low, barges stop for three weeks",
+        "Polyvest still produces normally despite rumours",  # English 'still' is not a standstill
+        "Streik bei Polyvest Petrochemicals nach drei Tagen beendet",  # under one week
+    ]
+
+    def test_relevant_phrasings(self):
+        for text, sid, weeks in self.RELEVANT:
+            with self.subTest(text):
+                ev = events.extract_event(text)
+                self.assertTrue(ev["relevant"])
+                self.assertEqual(ev["company_id"], sid)
+                self.assertAlmostEqual(ev["weeks"], weeks, places=2)
+
+    def test_noise_phrasings(self):
+        for text in self.NOISE:
+            with self.subTest(text):
+                self.assertFalse(events.extract_event(text)["relevant"])
+
+    def test_duration_parser(self):
+        cases = {"two weeks": 2, "a month": 52 / 12, "14 days": 2, "zwei Wochen": 2, "eine Woche": 1,
+                 "1,5 Wochen": 1.5, "zehn Tage": 10 / 7, "no duration here": None}
+        for text, weeks in cases.items():
+            with self.subTest(text):
+                got = events.duration_weeks(text)
+                self.assertTrue(got == weeks if weeks is None else abs(got - weeks) < 1e-9, got)
+
+
+class NewsFeed(unittest.TestCase):
+    def setUp(self):
+        from backend import news_feed
+        self.f = news_feed
+        self.feed = {n["id"]: n for n in news_feed.load_feed()}
+
+    def test_feed_is_synthetic_and_sized(self):
+        self.assertTrue(10 <= len(self.feed) <= 15)
+        self.assertTrue(all(n["synthetic"] is True and n["date"] and n["headline"] and n["body"] for n in self.feed.values()))
+        rel = [n for n in self.feed.values() if n["expected"]["company"]]
+        self.assertTrue(2 <= len(rel) <= 3)
+        self.assertTrue(all(n["expected"]["company"] in {s["id"] for s in events.SUPPLIERS} for n in rel))
+
+    def test_relevant_detected_noise_not_flagged(self):
+        rows = self.f.scan_feed()
+        keys = {"id", "date", "headline", "relevant", "supplier_id", "material", "weeks", "confidence", "method", "rationale"}
+        self.assertTrue(all(set(r) == keys for r in rows))
+        for r in rows:
+            exp = self.feed[r["id"]]["expected"]
+            with self.subTest(r["id"]):
+                self.assertEqual(r["relevant"], exp["company"] is not None)
+                self.assertEqual(r["supplier_id"], exp["company"])
+                if r["relevant"]:
+                    self.assertEqual((r["weeks"], r["method"]), (float(exp["weeks"]), "keyword"))
+                    self.assertTrue(r["material"])
+        flags = [r["relevant"] for r in rows]
+        self.assertEqual(flags, sorted(flags, reverse=True))  # relevant first
+
+    def test_tricky_noise(self):
+        rows = {r["id"]: r for r in self.f.scan_feed()}
+        for nid in ("F04", "F05", "F06", "F07", "F09"):  # same city / look-alike name / fire elsewhere / good news
+            self.assertFalse(rows[nid]["relevant"], nid)
+        self.assertIsNone(events.match_supplier("Polyvesta Foods"))  # LLM path must not fuzzy-match it either
+
+    def test_relevant_items_run_through_analyze(self):
+        from backend import api, weather
+        with mock.patch.object(weather.requests, "get", side_effect=weather.requests.ConnectionError("offline")), \
+                mock.patch.object(weather, "CACHE_FILE", os.path.join(os.path.dirname(__file__), "_no_cache.json")):
+            for nid in ("F01", "F02", "F03"):
+                with self.subTest(nid):
+                    r = api.analyze(text=self.f.text(self.feed[nid]))
+                    self.assertEqual(r["event"]["company_id"], self.feed[nid]["expected"]["company"])
+                    self.assertIsNotNone(r["sim_no_mitigation"])
+
+    def test_llm_method_label(self):
+        reply = {"supplier": "Rhine Crackers", "duration_weeks": 6, "relevant": True, "confidence": 0.9,
+                 "event_type": "fire", "rationale": "x"}
+        with fake_llm(lambda s, u: reply if "Rhine Crackers" in u else {"relevant": False, "confidence": 0.9}):
+            rows = self.f.scan_feed()
+        self.assertEqual((rows[0]["id"], rows[0]["method"], rows[0]["confidence"]), ("F01", "llm", 0.9))
+        self.assertEqual(sum(r["relevant"] for r in rows), 1)
 
 
 if __name__ == "__main__":

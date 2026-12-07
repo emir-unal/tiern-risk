@@ -2,13 +2,16 @@
 get_risk(lat, lon) -> [{"alert": str, "value": float, "date": str}]  (CLAUDE.md contract, called by api.py per supplier)
 alerts(lat, lon) -> ("open-meteo" | "offline", same list) when the source matters.
 Online: 3 s timeout, result cached in a local JSON file. Offline: the cached forecast (past days dropped), else no alerts.
+Every item from get_risk/site_alerts also carries "source": "open-meteo" | "offline" | "illustrative".
+Demo: WEATHER_DEMO=1 adds ONE illustrative storm/flood alert at DEMO_SUPPLIER's site (Polyvest, Antwerp; affected in N1),
+on top of the live forecast. It is labelled "source": "illustrative" and is not a real forecast.
 """
 import json
 import os
 import tempfile
 import threading
 import time
-from datetime import date
+from datetime import date, timedelta
 
 import requests
 
@@ -28,6 +31,11 @@ CHECKS = [  # (daily variable, threshold, label, unit)
     ("wind_gusts_10m_max", STRONG_WIND_GUST_KMH, "Strong wind", "km/h gusts"),
     ("temperature_2m_max", EXTREME_HEAT_C, "Extreme heat", "°C"),
 ]
+
+DEMO_SUPPLIER = "S11"  # Polyvest Petrochemicals, Antwerp (51.22, 4.4) in suppliers.csv
+DEMO_SITE = (51.22, 4.4)
+DEMO_GUST_KMH = 110.0  # above STRONG_WIND_GUST_KMH; illustrative value, not a forecast
+DEMO_DAYS_AHEAD = 2
 
 _lock = threading.Lock()
 _offline_until = 0.0
@@ -92,9 +100,25 @@ def alerts(lat, lon, today: date | None = None) -> tuple[str, list[dict]]:
     return source, out
 
 
+def demo_on() -> bool:
+    return os.getenv("WEATHER_DEMO", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def demo_alerts(lat, lon, today: date | None = None) -> list[dict]:
+    """The illustrative alert, only for the demo site and only with WEATHER_DEMO=1."""
+    if not demo_on() or _key(lat, lon) != _key(*DEMO_SITE):
+        return []
+    day = ((today or date.today()) + timedelta(days=DEMO_DAYS_AHEAD)).isoformat()
+    return [{"alert": f"ILLUSTRATIVE storm and flood warning: {DEMO_GUST_KMH:g} km/h gusts and Scheldt flooding risk "
+                      f"at the Antwerp site on {day} (demo scenario, not a real forecast)",
+             "value": DEMO_GUST_KMH, "date": day, "source": "illustrative"}]
+
+
 def get_risk(lat, lon) -> list[dict]:
-    """Threshold alerts for one site: [{"alert", "value", "date"}]; [] offline without cache."""
-    return alerts(lat, lon)[1]
+    """Threshold alerts for one site: [{"alert", "value", "date", "source"}]; [] offline without cache.
+    With WEATHER_DEMO=1 the demo site also gets the illustrative alert."""
+    source, items = alerts(lat, lon)
+    return [dict(a, source=source) for a in items] + demo_alerts(lat, lon)
 
 
-site_alerts = get_risk  # earlier name, kept so either call works
+site_alerts = get_risk  # name api.py calls; same function
