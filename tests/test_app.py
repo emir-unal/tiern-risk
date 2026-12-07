@@ -117,10 +117,10 @@ class DashboardTest(unittest.TestCase):
         self.at.chat_input[0].set_value("What if our main polymer granulate supplier cannot deliver for four weeks?").run()
         self.ok()
         self.assertEqual(len(self.at.chat_message), 2)
-        self.at.button(key="example1").click().run()  # "Which suppliers does the PE100 pressure pipe 110mm ... depend on?"
+        self.at.button(key="example1").click().run()  # "Which products depend on Polyvest Petrochemicals?"
         self.ok()
         self.assertEqual(len(self.at.chat_message), 4)
-        self.assertIn("Tier 3 suppliers behind it", self.at.chat_message[3].markdown[0].value)
+        self.assertIn("Polyvest Petrochemicals", self.at.chat_message[3].markdown[0].value)
 
     def test_trace_a_product(self):
         t = api.trace_endpoint("PE100-110")  # N1's most affected product is preselected

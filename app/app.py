@@ -33,7 +33,7 @@ COLUMNS = {"t3": "Tier 3 suppliers", "t2": "Tier 2 suppliers", "t1": "Tier 1 (di
 TIER = {1: "our direct supplier", 2: "supplies our direct suppliers", 3: "supplies our suppliers' suppliers"}
 SOURCES_ALL = ["Demo news", "Risk feed", "Your own text"]
 EXAMPLES = ["What if our main polymer granulate supplier cannot deliver for four weeks?",
-            "Which suppliers does the PE100 pressure pipe 110mm SDR11 depend on?",
+            "Which products depend on Polyvest Petrochemicals?",
             "What if Rhine Crackers stops for 6 weeks?"]
 # demo news N2-N4 are deliberate false alarms: they show the system does not raise an alert for news that cannot hurt us
 FALSE_ALARMS = {

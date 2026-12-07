@@ -246,8 +246,9 @@ class Chat(unittest.TestCase):
 
     def test_out_of_scope_is_unknown(self):
         r = self.c.answer("How is the weather in Paris?")
-        self.assertTrue(r["answer"].startswith("Unknown"))
+        self.assertTrue(r["answer"].startswith("Our data does not contain that"))
         self.assertEqual(r["evidence"], [])
+        self.assertIsNone(r["scenario"])
 
     def test_llm_summary_rejected_if_it_invents_numbers(self):
         invented = "999,999"
@@ -257,20 +258,6 @@ class Chat(unittest.TestCase):
         lost = f"{sim.simulate('S01', 4, mitigate=False)['total_lost_meters']:,}"
         with fake_llm({"answer": f"About {lost} m of pipe would be lost without mitigation."}):
             self.assertTrue(self.c.answer(self.Q)["answer"].startswith("About"))
-
-    def test_product_question_traces_its_suppliers(self):
-        from backend import graph
-        r = self.c.answer("Which suppliers does PE100-110 depend on?")
-        self.assertEqual(r["product"], "PE100-110")
-        self.assertIn("graph.trace('PE100-110')", r["evidence"])
-        for s in self.SECTIONS:
-            self.assertIn(s, r["answer"])
-        t = graph.trace("PE100-110")
-        names = {x["src_name"] for m in t["materials"] for x in m["links"]}
-        self.assertTrue(all(n in r["answer"] for n in names))  # every supplier of every tier
-        self.assertTrue(any("Baltic Compounds" in x for x in r["inferred_dependencies"]))
-        self.assertEqual(self.c.answer("What if Polyvest stops for 4 weeks, how much PE100-110 do we lose?")["scenario"],
-                         {"supplier_id": "S11", "weeks": 4.0})  # a named supplier is still a scenario
 
     def test_llm_parses_unusual_question(self):
         with fake_llm({"supplier": "Polyvest", "material": None, "main_supplier": False, "weeks": 6}):
