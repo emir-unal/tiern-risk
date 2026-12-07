@@ -156,7 +156,8 @@ class DashboardTest(unittest.TestCase):
         for m in prices.market_indicators():
             self.assertIn(f"<b>{m['commodity']}</b>: ${m['price']:,.2f}", page)
             self.assertIn(f"{m['change_12m_pct']:+g}% in 12 months", page)
-        self.assertIn("Can hit 5 of our 7 products: PE100 pressure pipe 110mm SDR11", page)  # Brent -> PE100/PP products (bom.csv)
+        self.assertIn('title="PE100 pressure pipe 110mm SDR11, ', page)  # Brent -> PE100/PP products (bom.csv), on hover
+        self.assertIn("can hit 5 of our 7 products", page)
 
     def test_watchlist_in_plain_words(self):
         alert = {"alert": "heavy snow: 25 cm on 2026-12-09", "value": 25.0, "date": "2026-12-09", "source": "open-meteo",
@@ -168,8 +169,9 @@ class DashboardTest(unittest.TestCase):
             self.at = AppTest.from_file(APP, default_timeout=120).run()
             self.ok()
         text = self.text()
-        self.assertIn("Heavy snow at Polyvest Petrochemicals (their supplier), 9 Dec 2026", text)
-        self.assertIn("Can hit 2 of our 7 products: PE100 pressure pipe 110mm SDR11, PP drain pipe 200mm.", text)
+        self.assertIn("Heavy snow at Polyvest Petrochemicals (their supplier), 9 Dec", text)
+        self.assertIn("25 cm · can hit 2 of our 7 products", text)
+        self.assertIn('title="PE100 pressure pipe 110mm SDR11, PP drain pipe 200mm"', self.page())  # names on hover
         self.assertNotRegex(text, r"\b[Tt]ier \d|PE100-110|PP-DR-200")
 
     def test_false_alarms_show_no_impact(self):
@@ -252,7 +254,7 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(sum(mark.values()), 2, mark)  # Polyvest storm and Brent (drives PE100); not AsiaPoly, not gas
         self.assertTrue(any(x.startswith("This outage") and "Polyvest" in x for x in items))
         self.assertTrue(any(x.startswith("This outage") and "Brent" in x for x in items))
-        self.assertIn("Polymer prices: PE100 granulate €1,440/t (+20%)", self.text())
+        self.assertIn("Polymer prices: PE100 €1,440/t (+20%)", self.text())
         self.assertNotIn("info only", self.text())
 
     def test_chat_answers_in_the_ask_tab(self):

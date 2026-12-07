@@ -384,6 +384,7 @@ CSS = """<style>
 .deck-tooltip{transform:none!important;top:auto!important;left:auto!important;right:8px;bottom:36px}  /* map: info box in the empty south-east corner, never cut off */
 [class*="st-key-panel_"]{background:#fff;border:1px solid var(--border);border-radius:6px;padding:.5rem .9rem .35rem;gap:.3rem}
 .st-key-runway_head [data-testid="stButtonGroup"] button{min-height:1.9rem;padding:.1rem .7rem}
+.hov{border-bottom:1px dotted var(--muted);cursor:help}
 /* product trace tree */
 .tree{font-size:.88rem;line-height:1.55}
 .tree details>summary{cursor:pointer;list-style-position:outside;margin-left:1rem}
@@ -626,8 +627,9 @@ def evidence() -> None:
 
 
 def hits(products: list[str]) -> str:
-    """"Can hit 5 of our 7 products: PE100 pressure pipe 110mm SDR11, ..." (ids from the API, shown by name, counted only)."""
-    return (f"Can hit {len(products)} of our {len(PRODUCTS)} products: {', '.join(NAMES.get(p, p) for p in products)}."
+    """HTML "can hit 5 of our 7 products", the product names on hover (ids from the API, shown by name, counted only)."""
+    names = ", ".join(NAMES.get(p, p) for p in products)
+    return (f'<span class="hov" title="{esc(names)}">can hit {len(products)} of our {len(PRODUCTS)} products</span>'
             if products else "")
 
 
@@ -641,9 +643,8 @@ def watchlist() -> None:
     ours = lbl("This outage", "red")
     with st.container(border=True, key="panel_watchlist"):
         title("Watchlist: weather and raw-material prices across our whole network",
-              "Checked all the time, with or without news: 7-day forecast (Open-Meteo) at every supplier and plant "
-              "site, and monthly World Bank prices of what our polymers are made from."
-              + (" Marked “This outage”: it concerns the supplier or materials in this news." if ev["relevant"] else ""))
+              "Checked all the time, with or without news: 7-day forecast (Open-Meteo) at every site, monthly World Bank "
+              "prices." + (" “This outage” = concerns this news." if ev["relevant"] else ""))
         if not w:
             st.html('<p class="note">Watchlist not available: the API does not answer GET /signals (restart run.sh).</p>')
             return
@@ -654,36 +655,36 @@ def watchlist() -> None:
             detail = re.sub(r" on \d{4}-\d{2}-\d{2}| \(threshold [^)]*\)", "", detail)
             role = ROLE.get(a["tier"], "supplier") if a.get("tier") else "our plant"
             tag = {"illustrative": lbl("Example"), "offline": lbl("Cached forecast")}.get(a.get("source"), lbl("Forecast"))
-            effect = hits(a.get("products") or []) or "No product of ours depends on it today (alternative supplier only)."
+            effect = hits(a.get("products") or []) or "no product affected (alternative supplier only)"
             lines.append(f'<li>{ours if a.get("site_id") in sites else ""}{tag}<b>{esc(kind[:1].upper() + kind[1:])}</b> '
-                         f'at {esc(a.get("name", ""))} ({role}), {esc(day_month(a.get("date")))}'
-                         f'<div class="note">{esc(detail)}. {esc(effect)}</div></li>')
+                         f'at {esc(a.get("name", ""))} ({role}), {esc(re.sub(r" \d{4}$", "", day_month(a.get("date"))))}'
+                         f'<div class="note">{esc(detail)} · {effect}</div></li>')
         c1.html('<div class="ttl">Weather</div>' + ('<ul class="rows">' + "".join(lines) + "</ul>" if lines else
                 '<p class="note">No storm, flood, heavy rain or heat warning at any of our sites in the next 7 days.</p>'))
-        units = {"$/bbl": "per barrel", "$/mmbtu": "per MMBtu (energy unit)"}
+        units = {"$/bbl": "/bbl", "$/mmbtu": "/MMBtu"}
         lines = []
         for m in (x for x in w.get("market") or [] if isinstance(x, dict)):
             try:
                 month = datetime.strptime(str(m.get("month")), "%Y-%m").strftime("%b %Y")
             except ValueError:
                 month = str(m.get("month", ""))
-            price = f"${m['price']:,.2f} {units.get(m.get('unit'), m.get('unit', ''))}" if isinstance(m.get("price"), (int, float)) else ""
+            price = f"${m['price']:,.2f}{units.get(m.get('unit'), ' ' + str(m.get('unit', '')))}" if isinstance(m.get("price"), (int, float)) else ""
             moves = [f"{c:+g}% in {n} months" for c, n in ((m.get("change_3m_pct"), 3), (m.get("change_12m_pct"), 12))
                      if isinstance(c, (int, float))]
-            names = [NAMES[x] for x in m.get("drives") or [] if x in NAMES]
-            effect = " ".join(x for x in ((f"Affects {and_list(names)}." if names else ""), hits(m.get("products") or [])) if x)
+            names = [NAMES[x].split()[0] for x in m.get("drives") or [] if x in NAMES]  # "PE100 granulate" -> "PE100"
+            effect = " · ".join(x for x in ((f"Drives {esc(', '.join(names))}" if names else ""), hits(m.get("products") or [])) if x)
             mine = ours if mats & set(m.get("drives") or []) else ""
             lines.append(f'<li>{mine}{lbl("Price jump", "amber") if m.get("alert") else ""}'
                          f'<b>{esc(str(m.get("commodity", "")))}</b>: '
                          f'{esc(" · ".join(x for x in [price + (f" ({month})" if month else "")] + moves if x))}'
-                         f'<div class="note">{esc(effect)}</div></li>')
-        polymers = [f"{mname(str(p.get('material', '')))} €{p['price_eur_t']:,.0f}/t ({p['change_pct']:+g}%)"
+                         f'<div class="note">{effect}</div></li>')
+        polymers = [f"{mname(str(p.get('material', ''))).split()[0]} €{p['price_eur_t']:,.0f}/t ({p['change_pct']:+g}%)"
                     for p in res.get("prices") or [] if isinstance(p, dict)
                     and isinstance(p.get("price_eur_t"), (int, float)) and isinstance(p.get("change_pct"), (int, float))]
         c2.html('<div class="ttl">Raw-material prices (World Bank, real data)</div>'
                 + ('<ul class="rows">' + "".join(lines) + "</ul>" if lines else '<p class="note">No World Bank data.</p>')
-                + (f'<p class="note">{lbl("Example data")}Polymer prices: {esc(" · ".join(polymers))}. '
-                   "Synthetic, not used in the loss.</p>" if polymers else ""))
+                + (f'<p class="note">{lbl("Example data")}Polymer prices: {esc(" · ".join(polymers))}, '
+                   "synthetic, not in the loss</p>" if polymers else ""))
 
 
 def signals() -> None:
