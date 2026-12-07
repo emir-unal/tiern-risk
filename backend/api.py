@@ -197,5 +197,5 @@ def chat_endpoint(req: ChatReq):
 
 
 @app.get("/graph")
-def graph_endpoint(disrupted: str = ""):
-    return graph.get_graph([s for s in disrupted.split(",") if s])
+def graph_endpoint(disrupted: str = "", materials: bool = False):
+    return graph.get_graph([s for s in disrupted.split(",") if s], materials=materials)
