@@ -1,6 +1,6 @@
 # Demo script (3 minutes)
 
-Before going on stage: run `./run.sh` (needs `.env` with the OpenAI key and Neo4j login, otherwise the sidebar shows "keyword fallback" and "CSV fallback"; `./run.sh --offline` if the venue network fails). Click through N1 once so the results are cached, then click **Trigger demo event** to reset. The dashboard also works if the API or OpenAI is down.
+Before going on stage: run `./run.sh --demo-weather` (shows one clearly labelled *illustrative* storm alert at Polyvest in the sidebar; plain `./run.sh` shows only the live forecast). It needs `.env` with the OpenAI key and Neo4j login, otherwise the sidebar shows "keyword fallback" and "CSV fallback"; `./run.sh --offline` if the venue network fails. Click through N1 once so the results are cached, then click **Trigger demo event** to reset. The dashboard also works if the API or OpenAI is down.
 
 Figures below come from the simulation on the synthetic data and may change if the data or `sim.py` changes. Check them in the app before the pitch.
 
@@ -8,7 +8,7 @@ Figures below come from the simulation on the synthetic data and may change if t
 |---|---|---|
 | 0:00 | Title on screen | "A pipe maker sees its direct suppliers. The real risk sits two or three tiers further up, where nobody is looking." |
 | 0:20 | **Trigger demo event: polymer plant shutdown** | "A news item arrives: Polyvest shuts its Antwerp polyolefin site for about four weeks. The system recognises the company and the materials, PE100 and PP. We are not a direct customer of Polyvest." |
-| 0:40 | Click N2, N3, N4, then back to N1 | "A one-day port strike, a snow warning, an unrelated company: all filtered out as false alarms, with the reason shown." |
+| 0:40 | Open **📡 Live risk feed**, then click N2, N3, N4 and back to N1 | "We scan a whole news feed: 3 of 12 items are real supply risks for us. A one-day port strike, a snow warning, an unrelated company: all filtered out as false alarms, with the reason shown. The sidebar adds external signals: a storm alert at Polyvest (illustrative) and PE100 up 20%." |
 | 0:55 | Scroll to the **Supply chain graph** | "Red is Polyvest, amber is everything it reaches: Tier-1 compounders, our plants in Hamm and Poznań, the affected materials (PE100, PP) and the pipes made from them. The dashed line Polyvest → Baltic Compounds is *inferred* from customs data, not confirmed. We show it differently on purpose." |
 | 1:20 | KPI cards, 4 weeks selected | "Hamm has 8 days of full PE100 cover. The first shortage hits on day 26. Without action we lose 165,181 m of pipe and €365,367 of margin." |
 | 1:40 | Switch to **8 weeks**, then **2 weeks**, then back to **4** | "Eight weeks: 646,081 m and €1.2 M margin. Two weeks: 14,202 m, and mitigation avoids all of it. The longer the outage, the faster this grows." |
