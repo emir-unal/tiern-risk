@@ -1,5 +1,6 @@
 """Grounded Q&A over graph/sim results. Owner: A.
-The question is mapped to a scenario (supplier, weeks); every figure comes from sim.simulate and the CSVs.
+The question is mapped to a scenario (supplier, weeks) or, if it names a product and no supplier, to the product's
+supply chain (graph.trace); every figure comes from sim.simulate, graph.trace and the CSVs.
 The answer is split into verified facts, inferred dependencies and assumptions.
 With OPENAI_API_KEY the LLM may (1) parse a question the keyword rules miss and (2) summarise the facts;
 a summary that contains any number not in the facts is dropped. Without a key: template answer.
@@ -19,6 +20,7 @@ SUPPLIERS, MATS = DATA[0], DATA[6]
 with open(os.path.join(D, "plants.csv")) as f:
     PLANTS = {r["id"]: r["name"] for r in csv.DictReader(f)}
 INV = DATA[2]
+PRODUCTS = {p["id"]: p for p in DATA[3]}
 PLANT_EDGES = [e for e in DATA[1] if e["dst"].startswith("P_")]
 
 # question words -> material ids
@@ -69,13 +71,24 @@ def _weeks(q: str):
     return events.duration_weeks(q)
 
 
-def parse(q: str) -> dict | None:
-    """-> {"supplier_id", "weeks", "weeks_stated", "how"} or None if the question names no scenario."""
+def named_supplier(q: str) -> dict | None:
+    """Supplier named in the question by id, full name or distinctive first word (no LLM)."""
     sid = next((s for s in SUPPLIERS if re.search(rf"\b{s}\b", q)), None)
     sup = sid and SUPPLIERS[sid]
     sup = sup or next((s for s in SUPPLIERS.values() if s["name"].lower() in q.lower()), None)
-    sup = sup or next((s for s in SUPPLIERS.values() if re.search(rf"\b{re.escape(s['name'].split()[0])}\b", q, re.I)
-                       and s["name"].split()[0].lower() not in {"baltic", "rhine", "rhein", "gulf"}), None)
+    return sup or next((s for s in SUPPLIERS.values() if re.search(rf"\b{re.escape(s['name'].split()[0])}\b", q, re.I)
+                        and s["name"].split()[0].lower() not in {"baltic", "rhine", "rhein", "gulf"}), None)
+
+
+def named_product(q: str) -> str | None:
+    """Product id ("PE100-110") or full product name in the question."""
+    return next((p for p, r in PRODUCTS.items() if re.search(rf"(?<![\w-]){re.escape(p)}(?![\w-])", q, re.I)
+                 or r["name"].lower() in q.lower()), None)
+
+
+def parse(q: str) -> dict | None:
+    """-> {"supplier_id", "weeks", "weeks_stated", "how"} or None if the question names no scenario."""
+    sup = named_supplier(q)
     how = "named in the question"
     weeks = _weeks(q)
     mats = _materials(q)
@@ -174,11 +187,38 @@ def _summary(question: str, f: dict) -> str | None:
     return text.strip() if set(NUM.findall(text)) <= allowed else None  # a new number = hallucination: drop
 
 
+def trace_facts(pid: str) -> dict:
+    """Verified facts, inferred dependencies and assumptions for one product's supply chain (graph.trace)."""
+    t = graph.trace(pid)
+    bom = ", ".join(f"{m['name']} {m['kg_per_m']:g} kg" for m in t["materials"])
+    facts = [f"{t['name']} ({pid}) is made at {t['plant_name']}; materials per metre of pipe: {bom}."]
+    tiers = defaultdict(dict)
+    inferred = []
+    for m in t["materials"]:
+        for x in m["links"]:
+            tiers[x["tier"]][x["src_name"]] = None
+            line = (f"{x['src_name']} (Tier {x['tier']}) supplies {x['share']:.0%} of the {x['material_name']} "
+                    f"bought by {x['dst_name']} ({x['evidence']})")
+            (facts if x["verified"] else inferred).append(line + ("." if x["verified"] else ""))
+    facts += [f"Tier {n} suppliers behind it: {', '.join(tiers[n])}." for n in sorted(tiers)]
+    return {"facts": list(dict.fromkeys(facts)), "inferred": list(dict.fromkeys(inferred)),
+            "assumptions": [ASSUMPTIONS[0], "A supplier with no inbound link of a material makes it from its raw "
+                            "materials (e.g. a cracker from ethylene), as in the simulation."],
+            "evidence": [f"graph.trace('{pid}')", "data/bom.csv", "data/supply_edges.csv"]}
+
+
 def answer(question: str) -> dict:
+    pid = named_product(question or "")
+    if pid and not named_supplier(question):  # "Which suppliers does PE100-110 depend on?"
+        f = trace_facts(pid)
+        return {"answer": _render(_summary(question, f), f), "evidence": f["evidence"],
+                "verified_facts": f["facts"], "inferred_dependencies": f["inferred"], "assumptions": f["assumptions"],
+                "product": pid}
     sc = parse(question or "")
     if sc is None:
-        return {"answer": "Unknown: the question does not name a supplier or material from our network "
-                          "(try e.g. 'What if Polyvest Petrochemicals cannot deliver for 4 weeks?').",
+        return {"answer": "Unknown: the question does not name a supplier, material or product from our network "
+                          "(try e.g. 'What if Polyvest Petrochemicals cannot deliver for 4 weeks?' or "
+                          "'Which suppliers does PE100-110 depend on?').",
                 "evidence": [], "verified_facts": [], "inferred_dependencies": [], "assumptions": []}
     f = scenario_facts(sc["supplier_id"], sc["weeks"])
     f["assumptions"].insert(0, f"Supplier {SUPPLIERS[sc['supplier_id']]['name']} chosen because: {sc['how']}.")

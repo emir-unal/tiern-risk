@@ -1,6 +1,7 @@
 """Package A (events, mail drafts, chat, weather, prices). Runs with NO API key and NO internet:
 the LLM and Open-Meteo are replaced by fakes. Run from the repo root: python -m pytest tests/test_ai.py -q
 """
+import csv
 import json
 import os
 import re
@@ -257,6 +258,20 @@ class Chat(unittest.TestCase):
         with fake_llm({"answer": f"About {lost} m of pipe would be lost without mitigation."}):
             self.assertTrue(self.c.answer(self.Q)["answer"].startswith("About"))
 
+    def test_product_question_traces_its_suppliers(self):
+        from backend import graph
+        r = self.c.answer("Which suppliers does PE100-110 depend on?")
+        self.assertEqual(r["product"], "PE100-110")
+        self.assertIn("graph.trace('PE100-110')", r["evidence"])
+        for s in self.SECTIONS:
+            self.assertIn(s, r["answer"])
+        t = graph.trace("PE100-110")
+        names = {x["src_name"] for m in t["materials"] for x in m["links"]}
+        self.assertTrue(all(n in r["answer"] for n in names))  # every supplier of every tier
+        self.assertTrue(any("Baltic Compounds" in x for x in r["inferred_dependencies"]))
+        self.assertEqual(self.c.answer("What if Polyvest stops for 4 weeks, how much PE100-110 do we lose?")["scenario"],
+                         {"supplier_id": "S11", "weeks": 4.0})  # a named supplier is still a scenario
+
     def test_llm_parses_unusual_question(self):
         with fake_llm({"supplier": "Polyvest", "material": None, "main_supplier": False, "weeks": 6}):
             r = self.c.answer("Our Belgian polymer source goes dark for six weeks, what now?")
@@ -390,12 +405,58 @@ class Prices(unittest.TestCase):
         self.assertFalse(a["M_PP"]["alert"])
         self.assertTrue(0 < a["M_PP"]["change_pct"] < prices.ALERT_PCT)
 
+    def test_worldbank_snapshot_and_indicators(self):
+        from backend import prices
+        with open(prices.WB_CSV) as f:
+            rows = list(csv.DictReader(f))
+        self.assertEqual({r["commodity"] for r in rows}, set(prices.DRIVERS))
+        self.assertTrue(all("World Bank" in r["source"] for r in rows))
+        m = {x["commodity"]: x for x in prices.market_indicators()}
+        for name, rs in ((n, [r for r in rows if r["commodity"] == n]) for n in m):
+            v = [float(r["value"]) for r in sorted(rs, key=lambda r: r["month"])]
+            self.assertEqual((m[name]["price"], m[name]["month"]), (v[-1], max(r["month"] for r in rs)))
+            self.assertEqual(m[name]["change_3m_pct"], round((v[-1] - v[-4]) / v[-4] * 100, 1))
+            self.assertEqual(m[name]["change_12m_pct"], round((v[-1] - v[-13]) / v[-13] * 100, 1))
+            self.assertEqual(bool(m[name]["alert"]), abs(m[name]["change_3m_pct"]) >= 10 or abs(m[name]["change_12m_pct"]) >= 20)
+        self.assertIn("M_PE100", m["Crude oil, Brent"]["drives"])
+
+    def test_worldbank_xlsx_parser(self):
+        import tempfile
+        import zipfile
+        from backend import prices
+        def cell(ref, i): return f'<c r="{ref}" t="s"><v>{i}</v></c>'
+        strings = ["Crude oil, Brent", "($/bbl)", "Natural gas, Europe", "($/mmbtu)", "Cocoa", "2026M10", "2026M11"]
+        rows = [(cell("C1", 0) + cell("D1", 4) + cell("I1", 2)), (cell("C2", 1) + cell("I2", 3))]
+        rows += [cell(f"A{n}", s) + f'<c r="C{n}"><v>{b}</v></c><c r="I{n}"><v>{g}</v></c>'
+                 for n, s, b, g in ((3, 5, 90.5, 20.0), (4, 6, 95.3, 28.37))]
+        ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+        rel = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "cmo.xlsx")
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("xl/sharedStrings.xml", f"<sst {ns}>" + "".join(f"<si><t>{s}</t></si>" for s in strings) + "</sst>")
+                z.writestr("xl/workbook.xml", f'<workbook {ns} {rel}><sheets><sheet name="Annual Prices" r:id="rId1"/>'
+                                              f'<sheet name="Monthly Prices" r:id="rId2"/></sheets></workbook>')
+                z.writestr("xl/_rels/workbook.xml.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                           '<Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="worksheets/sheet2.xml"/></Relationships>')
+                z.writestr("xl/worksheets/sheet1.xml", f"<worksheet {ns}><sheetData/></worksheet>")
+                z.writestr("xl/worksheets/sheet2.xml", f"<worksheet {ns}><sheetData>"
+                           + "".join(f"<row>{r}</row>" for r in rows) + "</sheetData></worksheet>")
+            out = os.path.join(d, "wb.csv")
+            with mock.patch.object(prices, "WB_CSV", out):
+                self.assertEqual(prices.refresh_worldbank(path), 2)
+                with open(out) as f:
+                    got = [(r["month"], r["commodity"], r["unit"], r["value"]) for r in csv.DictReader(f)]
+        self.assertEqual(got, [("2026-10", "Crude oil, Brent", "$/bbl", "90.5"), ("2026-10", "Natural gas, Europe", "$/mmbtu", "20.0"),
+                               ("2026-11", "Crude oil, Brent", "$/bbl", "95.3"), ("2026-11", "Natural gas, Europe", "$/mmbtu", "28.37")])
+
     def test_n1_analyze_shows_pe100_price_alert(self):
         from backend import api, weather
         with mock.patch.object(weather.requests, "get", side_effect=weather.requests.ConnectionError("offline")),                 mock.patch.object(weather, "CACHE_FILE", os.path.join(os.path.dirname(__file__), "_no_cache.json")):
             r = api.analyze("N1")
         self.assertEqual([(p["material"], bool(p["alert"])) for p in r["prices"]], [("M_PE100", True), ("M_PP", False)])
         self.assertEqual(r["weather"], [])  # offline, no cache
+        self.assertEqual([m["commodity"] for m in r["market"]], ["Crude oil, Brent"])  # drives PE100/PP; gas drives PVC
 
 
 class KeywordPhrasings(unittest.TestCase):
