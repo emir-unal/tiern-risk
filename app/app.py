@@ -25,7 +25,7 @@ def _local(path: str, payload: dict | None):
         sys.path.insert(0, ROOT)
     from backend import api
     return {"/news": api.news, "/health": api.health,
-            "/analyze": lambda: api.analyze(**payload), "/chat": lambda: api.chat.answer(**payload)}[path]()
+            "/feed": api.feed, "/analyze": lambda: api.analyze(**payload), "/chat": lambda: api.chat.answer(**payload)}[path]()
 
 
 def call(path: str, payload: dict | None = None) -> tuple:
@@ -43,9 +43,18 @@ def news() -> list[dict]:
     return call("/news")[0]
 
 
+@st.cache_data(show_spinner="Scanning the risk feed…")
+def feed() -> list[dict]:
+    """Scanned feed items, relevant first; [] if the backend has no /feed (the panel is then hidden)."""
+    try:
+        return call("/feed")[0]
+    except Exception:
+        return []
+
+
 @st.cache_data(show_spinner="Analyzing the supply chain…")
-def analyze(news_id: str | None, text: str | None, weeks: int) -> tuple:
-    return call("/analyze", {"news_id": news_id, "text": text, "weeks": weeks})
+def analyze(news_id: str | None, text: str | None, weeks: int, feed_id: str | None = None) -> tuple:
+    return call("/analyze", {k: v for k, v in (("news_id", news_id), ("feed_id", feed_id), ("text", text), ("weeks", weeks)) if v})
 
 
 def short(material: str) -> str:
@@ -116,25 +125,33 @@ st.set_page_config(page_title="Supply Chain Risk Command Center", page_icon="⛓
 st.html(CSS)
 items = news()
 by_id = {n["id"]: n for n in items}
+scan = feed()
+feed_by_id = {f["id"]: f for f in scan}
 st.session_state.setdefault("news", DEMO_NEWS)
 st.session_state.setdefault("chat", [])
 
 
 def trigger_demo():
-    st.session_state.update(news=DEMO_NEWS, custom="")
+    st.session_state.update(news=DEMO_NEWS, custom="", src="News")
 
 
 with st.sidebar:
     st.header("Event input")
     st.button("🔥 Trigger demo event: polymer plant shutdown", on_click=trigger_demo, type="primary",
               width="stretch")
-    nid = st.radio("News feed", list(by_id), key="news",
-                   format_func=lambda i: f"{i} · {by_id[i]['headline'][:48]}…")
+    src = st.segmented_control("Source", ["News", "Risk feed"], default="News", required=True, key="src",
+                               width="stretch") if scan else "News"
+    nid = fid = None
+    if src == "News":
+        nid = st.radio("News", list(by_id), key="news", format_func=lambda i: f"{i} · {by_id[i]['headline'][:48]}…")
+    else:
+        fid = st.selectbox("Risk feed item", list(feed_by_id), key="feed", format_func=lambda i: (
+            f"{'🔴' if feed_by_id[i]['relevant'] else '⚪'} {i} · {feed_by_id[i]['headline'][:44]}…"))
     custom = st.text_area("…or paste custom news", key="custom", height=100).strip()
     weeks = st.segmented_control("Outage scenario", WEEKS, default=4, required=True, width="stretch",
                                  format_func=lambda w: f"{w} wk")
 
-res, online = analyze(None if custom else nid, custom or None, weeks)
+res, online = analyze(None if custom else nid, custom or None, weeks, None if custom else fid)
 ev = res["event"]
 method = ev.get("method") or ("keyword fallback" if "no LLM" in ev.get("rationale", "") else "LLM")
 
@@ -163,10 +180,26 @@ section("overview")
 with st.container(border=True):
     if custom:
         st.markdown(f"**Custom news:** {custom}")
+    elif fid:
+        f = feed_by_id[fid]
+        st.markdown(f"**{f['headline']}**")
+        st.caption(f"Risk feed {fid} · {f['date']} · synthetic")
     else:
         n = by_id[nid]
         st.markdown(f"**{n['headline']}**  \n{n['body']}")
         st.caption(f"{n['source']} · {n['date']}")
+
+if scan:
+    flagged = [f for f in scan if f["relevant"]]
+    with st.expander(f"📡 Live risk feed: {len(flagged)} of {len(scan)} items flagged as supply risks"):
+        df = pd.DataFrame(scan).fillna("")
+        df["material"] = df["material"].str.replace("M_", "").str.replace(",", ", ")
+        st.dataframe(df, hide_index=True, column_order=(
+            "relevant", "date", "headline", "supplier_id", "material", "weeks", "confidence", "method"), column_config={
+            "relevant": st.column_config.CheckboxColumn("risk"), "supplier_id": "supplier",
+            "confidence": st.column_config.NumberColumn(format="percent")})
+        st.caption("Every item runs through the same event extraction as the news above. "
+                   "Pick one under **Source → Risk feed** to analyse it.")
 
 if not ev["relevant"]:
     st.success(f"✅ No alert: filtered as a false alarm. {ev['rationale']}")
