@@ -642,8 +642,9 @@ def evidence() -> None:
 
 
 def hits(products: list[str]) -> str:
-    """"can hit 5 of our 7 products: PE100-110, ..." (ids from the API, counted only)."""
-    return f"Can hit {len(products)} of our {len(PRODUCTS)} products: {', '.join(products)}." if products else ""
+    """"Can hit 5 of our 7 products: PE100 pressure pipe 110mm SDR11, ..." (ids from the API, shown by name, counted only)."""
+    return (f"Can hit {len(products)} of our {len(PRODUCTS)} products: {', '.join(NAMES.get(p, p) for p in products)}."
+            if products else "")
 
 
 def watchlist() -> None:
@@ -658,7 +659,7 @@ def watchlist() -> None:
         for a in (x for x in w.get("weather") or [] if isinstance(x, dict) and x.get("alert")):
             kind, _, detail = str(a["alert"]).removeprefix("ILLUSTRATIVE ").partition(": ")
             detail = re.sub(r" on \d{4}-\d{2}-\d{2}| \(threshold [^)]*\)", "", detail)
-            role = f"Tier {a['tier']} supplier" if a.get("tier") else "our plant"
+            role = ROLE.get(a["tier"], "supplier") if a.get("tier") else "our plant"
             tag = {"illustrative": lbl("Example"), "offline": lbl("Cached forecast")}.get(a.get("source"), lbl("Forecast"))
             effect = hits(a.get("products") or []) or "No product of ours depends on it today (alternative supplier only)."
             lines.append(f'<li>{tag}<b>{esc(kind[:1].upper() + kind[1:])}</b> at {esc(a.get("name", ""))} ({role}), '

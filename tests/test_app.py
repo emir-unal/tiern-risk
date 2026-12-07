@@ -156,7 +156,21 @@ class DashboardTest(unittest.TestCase):
         for m in prices.market_indicators():
             self.assertIn(f"<b>{m['commodity']}</b>: ${m['price']:,.2f}", page)
             self.assertIn(f"{m['change_12m_pct']:+g}% in 12 months", page)
-        self.assertIn("Can hit 5 of our 7 products: PE100-110", page)  # Brent -> PE100/PP products (bom.csv)
+        self.assertIn("Can hit 5 of our 7 products: PE100 pressure pipe 110mm SDR11", page)  # Brent -> PE100/PP products (bom.csv)
+
+    def test_watchlist_in_plain_words(self):
+        alert = {"alert": "heavy snow: 25 cm on 2026-12-09", "value": 25.0, "date": "2026-12-09", "source": "open-meteo",
+                 "site_id": "S11", "name": "Polyvest Petrochemicals", "type": "supplier", "tier": 2,
+                 "products": ["PE100-110", "PP-DR-200"]}
+        st.cache_data.clear()  # watch() is cached per process
+        self.addCleanup(st.cache_data.clear)
+        with mock.patch.object(api, "signals_endpoint", lambda: {"weather": [alert], "market": []}):
+            self.at = AppTest.from_file(APP, default_timeout=120).run()
+            self.ok()
+        text = self.text()
+        self.assertIn("Heavy snow at Polyvest Petrochemicals (their supplier), 9 Dec 2026", text)
+        self.assertIn("Can hit 2 of our 7 products: PE100 pressure pipe 110mm SDR11, PP drain pipe 200mm.", text)
+        self.assertNotRegex(text, r"\b[Tt]ier \d|PE100-110|PP-DR-200")
 
     def test_false_alarms_show_no_impact(self):
         for nid in ("N2", "N3", "N4"):
