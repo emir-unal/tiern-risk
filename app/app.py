@@ -57,23 +57,24 @@ def first_day(days: dict) -> str:
 
 
 def dot(g: dict, disrupted: str, alts: dict[str, str]) -> str:
-    """Graphviz DOT, left to right: Tier-3 → Tier-2 → Tier-1 → plants → products."""
+    """Graphviz DOT, left to right: Tier-3 → Tier-2 → Tier-1 → plants → materials → products."""
     nodes = {n["id"]: n for n in g["nodes"]}
     for sid, name in alts.items():  # alternatives that do not supply us yet still get a node
         nodes.setdefault(sid, {"id": sid, "name": name, "type": "supplier", "tier": 1, "affected": False})
-    cols = {"t3": [], "t2": [], "t1": [], "plant": [], "product": []}
+    cols = {"t3": [], "t2": [], "t1": [], "plant": [], "material": [], "product": []}
     out = ['digraph { rankdir=LR; bgcolor="transparent"; newrank=true; nodesep=0.15; ranksep=1.1;',
            'node [shape=box, style="rounded,filled", fontname="Inter,Helvetica", fontsize=10, fontcolor="white", penwidth=0];',
            'edge [fontname="Inter,Helvetica", fontsize=8, fontcolor="#64748b", arrowsize=0.6];']
     for n in nodes.values():
-        cols[f"t{n['tier']}" if n["type"] == "supplier" else n["type"]].append(n["id"])
+        cols.setdefault(f"t{n['tier']}" if n["type"] == "supplier" else n["type"], []).append(n["id"])
         color = RED if n["id"] == disrupted else AMBER if n["affected"] else GREEN if n["id"] in alts else GREY
         kind = f"Tier {n['tier']}" if n["type"] == "supplier" else n["type"]
         out.append(f'"{n["id"]}" [label="{n["name"]}\\n{kind}", fillcolor="{color}", tooltip="{n["id"]} · {kind}"];')
     for e in g["edges"]:
         share = f" {e['share']:.0%}" if e["share"] is not None else ""
+        label = "" if e["src"] == e["material"] else short(e["material"]) + share  # material→product: node already names it
         status = "verified" if e["verified"] else "INFERRED"
-        out.append(f'"{e["src"]}" -> "{e["dst"]}" [label="{short(e["material"])}{share}", '
+        out.append(f'"{e["src"]}" -> "{e["dst"]}" [label="{label}", '
                    f'style={"solid" if e["verified"] else "dashed"}, color="{AMBER if e["affected"] else "#cbd5e1"}", '
                    f'penwidth={2 if e["affected"] else 1}, tooltip="{status}: {e.get("evidence", "")}"];')
     filled = [ids for ids in cols.values() if ids]
