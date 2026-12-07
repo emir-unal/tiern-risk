@@ -1,7 +1,9 @@
 """graph.get_graph: CSV path always; Neo4j path only if .env has Neo4j credentials and Aura is reachable.
 Run from the repo root: .venv/bin/python -m unittest -v"""
 import os
+import socket
 import unittest
+from urllib.parse import urlparse
 from unittest import mock
 
 from backend import graph
@@ -16,6 +18,16 @@ def dotenv():
             return {k: v for k, v in pairs if k.startswith("NEO4J_") and v}
     except FileNotFoundError:
         return {}
+
+
+def reachable(uri: str) -> bool:
+    """DNS + TCP to the Neo4j host (3 s). Offline -> the parity test is skipped; a failing query still fails it."""
+    u = urlparse(uri)
+    try:
+        socket.create_connection((u.hostname, u.port or 7687), timeout=3).close()
+        return True
+    except OSError:
+        return False
 
 
 NEO4J = dotenv()
@@ -51,6 +63,11 @@ class CSVPath(unittest.TestCase):
 
 @unittest.skipUnless({"NEO4J_URI", "NEO4J_USER", "NEO4J_PASSWORD"} <= set(NEO4J), "no Neo4j credentials in .env")
 class Neo4jParity(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if not reachable(NEO4J["NEO4J_URI"]):
+            raise unittest.SkipTest("Neo4j host in .env not reachable (offline?)")
+
     def test_same_graph_as_csv_for_every_supplier(self):
         with mock.patch.dict(os.environ, NEO4J), mock.patch.dict(graph._neo, {"driver": None, "down_until": 0.0}):
             for sid in SUPPLIERS:

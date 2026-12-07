@@ -67,13 +67,13 @@ def alternatives(disrupted: str, materials: set[str], hit_nodes: set[str]) -> li
     return [dict(r, rank=i + 1) for i, r in enumerate(rows)]
 
 
-def recommendation(no_mit: dict, mit: dict, alts: list[dict]) -> str:
-    """Short mitigation advice, no LLM: every figure is copied from the sim results or the alternatives table."""
-    if not no_mit["total_lost_meters"]:
-        return "No production loss expected within the horizon: no extra order needed, keep monitoring."
-    if not mit["mitigation_volumes_t"]:
-        return (f"No alternative supplier can deliver in time: expect a lost margin of "
-                f"€{no_mit['total_lost_margin_eur']:,}; consider customer allocation.")
+def _days(d: dict) -> str:
+    """{"P_HAM/M_PE100": 26, ...} -> "P_HAM/M_PE100 day 26, ..." (earliest first)."""
+    return ", ".join(f"{k} day {v}" for k, v in sorted(d.items(), key=lambda kv: (kv[1], kv[0])))
+
+
+def _orders(mit: dict, alts: list[dict]) -> str:
+    """The sim's spot purchases, one entry per supplier, earliest ready first."""
     alt = {(a["supplier_id"], a["material"]): a for a in alts}
     orders = {}  # supplier -> [(material, t, alternative row)]
     for key, t in sorted(mit["mitigation_volumes_t"].items()):  # sim builds the dict from a set: fix the order
@@ -89,12 +89,28 @@ def recommendation(no_mit: dict, mit: dict, alts: list[dict]) -> str:
         flags = (" (needs qualification)" if any(x["needs_qualification"] for x in a) else "") + \
                 (" (upstream risk: fed by the disrupted supplier)" if any(x["upstream_risk"] for x in a) else "")
         parts.append(f"{SUPPLIERS[s]['name']} ({s}): {tons}{when}{flags}")
+    return "; ".join(parts)
+
+
+def recommendation(no_mit: dict, mit: dict, alts: list[dict]) -> str:
+    """Short mitigation advice, no LLM: every figure is copied from the sim results or the alternatives table."""
+    buy, cost = mit["mitigation_volumes_t"], mit["mitigation_extra_cost_eur"]
+    if not no_mit["total_lost_meters"]:
+        breach = no_mit["first_safety_stock_breach_day"]
+        if not breach:
+            return "No production loss and no safety-stock breach expected: no extra order needed, keep monitoring."
+        if not buy:
+            return (f"No production loss expected, but safety stock is breached ({_days(breach)}) and no alternative "
+                    "supplier is in the data: watch stock levels.")
+        return (f"No production loss expected, but safety stock is breached ({_days(breach)}). To keep the buffer, "
+                f"order from {_orders(mit, alts)}, for €{cost:,} extra purchasing cost.")
+    if not buy:
+        return (f"No alternative supplier can deliver in time: expect a lost margin of "
+                f"€{no_mit['total_lost_margin_eur']:,}; consider customer allocation.")
     saved = no_mit["total_lost_margin_eur"] - mit["total_lost_margin_eur"]
-    rest = ("no remaining shortage" if not mit["first_shortage_day"] else "remaining shortage from " + ", ".join(
-        f"{k} day {d}" for k, d in sorted(mit["first_shortage_day"].items(), key=lambda kv: kv[1])))
-    return (f"Order from {'; '.join(parts)}. This cuts the lost margin from €{no_mit['total_lost_margin_eur']:,} "
-            f"to €{mit['total_lost_margin_eur']:,} (€{saved:,} avoided) for €{mit['mitigation_extra_cost_eur']:,} "
-            f"extra purchasing cost; {rest}.")
+    rest = "remaining shortage from " + _days(mit["first_shortage_day"]) if mit["first_shortage_day"] else "no remaining shortage"
+    return (f"Order from {_orders(mit, alts)}. This cuts the lost margin from €{no_mit['total_lost_margin_eur']:,} "
+            f"to €{mit['total_lost_margin_eur']:,} (€{saved:,} avoided) for €{cost:,} extra purchasing cost; {rest}.")
 
 
 def _optional(module: str, fn: str):
@@ -162,6 +178,15 @@ def analyze(news_id: str | None = None, text: str | None = None, weeks: float | 
     return out
 
 
+MAX_WEEKS = 52
+
+
+def check_weeks(weeks: float | None):
+    """0 < weeks <= 52: the sim gives nonsense for <= 0 (negative horizon) and NaN crashes it."""
+    if weeks is not None and not 0 < weeks <= MAX_WEEKS:  # also false for NaN
+        raise HTTPException(422, f"weeks must be > 0 and <= {MAX_WEEKS}, got {weeks}")
+
+
 @app.get("/health")
 def health():
     return {"status": "ok", "openai_key": bool(os.getenv("OPENAI_API_KEY")), "neo4j_uri": bool(os.getenv("NEO4J_URI"))}
@@ -174,12 +199,14 @@ def news():
 
 @app.post("/analyze")
 def analyze_endpoint(req: AnalyzeReq):
-    if not req.news_id and not req.text:
-        raise HTTPException(422, "give news_id or text")
-    if not req.text and req.news_id not in NEWS:
+    text = (req.text or "").strip() or None  # blank text counts as no text
+    if not req.news_id and not text:
+        raise HTTPException(422, "give news_id or a non-empty text")
+    if not text and req.news_id not in NEWS:
         raise HTTPException(404, f"unknown news_id {req.news_id}")
+    check_weeks(req.weeks)
     try:
-        return analyze(req.news_id, req.text, req.weeks)
+        return analyze(req.news_id, text, req.weeks)
     except Exception as e:  # a bug, not bad input: say what broke instead of a misleading 404
         raise HTTPException(500, f"analyze failed: {type(e).__name__}: {e}") from e
 
@@ -188,6 +215,7 @@ def analyze_endpoint(req: AnalyzeReq):
 def simulate_endpoint(req: SimulateReq):
     if req.supplier_id not in SUPPLIERS:
         raise HTTPException(404, f"unknown supplier_id {req.supplier_id}")
+    check_weeks(req.weeks)
     return sim.simulate(req.supplier_id, req.weeks, req.mitigate, data=DATA)
 
 
