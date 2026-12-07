@@ -26,15 +26,7 @@ News event → LLM extracts company → Neo4j graph traces Tier-3→Tier-1→pla
 - Commit small, `git pull --rebase` before push, touch only your own files. If you need a contract change, edit this file in a separate commit and tell the team.
 - Done = works offline on `data/news_events.json` N1; demo script in PLAN.md runs end to end.
 
-## Code quality (every file, every agent: Claude Code or Codex)
-- Minimal: the smallest code that meets the contract. No speculative options, wrappers, classes or config layers; stdlib + requirements.txt only.
-- Correct first: run it before you push (`python -c "import backend.api"`, `pytest`, or the curl in SPEC_C_MAX.md). Never push code you did not run.
-- Fast: load CSVs once at import (module-level cache), no per-request file reads, no N+1 Neo4j queries; `/analyze` < 3 s with LLM mocked.
-- Fail soft: every external call (OpenAI, Neo4j) has a timeout and an offline fallback; the demo must never crash.
-- Clear: type hints on public functions, short docstrings, descriptive names, no dead code, no commented-out code, no print debugging left in.
-- English only: code, comments, commits, docs, UI text.
-
-## LLM budget (OpenAI API credit is 20 USD for the whole team)
-- Use `gpt-4o-mini` (or the cheapest sufficient model), JSON output, `max_tokens` set, `temperature=0`.
-- Cache responses by input hash (in memory) so reruns and demo rehearsals cost nothing extra.
-- Never call the API in loops over all news/suppliers; never in tests (mock it).
+## Code
+- Minimal and correct: smallest code that meets the contract, run it before you push.
+- Load data once; external calls (LLM, Neo4j, web) have a timeout and an offline fallback.
+- English only.
