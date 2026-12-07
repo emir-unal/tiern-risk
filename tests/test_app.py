@@ -2,6 +2,7 @@
 Offline: API_URL points at a closed port, so the page runs the backend in-process (its fallback);
 no OpenAI key, no Neo4j, weather/prices modules hidden as in test_api.py."""
 import os
+import re
 import sys
 import unittest
 from unittest import mock
@@ -19,6 +20,16 @@ except ImportError:  # API-only checkout without streamlit
 APP = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app", "app.py")
 ENV = {"API_URL": "http://127.0.0.1:9", "OPENAI_API_KEY": "", "NEO4J_URI": "", "NEWS_LIVE": ""}
 OFFLINE = {"backend.weather": None, "backend.prices": None}
+IDS = re.compile(r"\b(?:S\d{2}|P_[A-Z]+|M_[A-Z0-9]+|N\d|F\d{2})\b")  # supplier, plant, material, news and feed ids
+
+
+def app_text(name: str):
+    """A constant of app/app.py, read without running the page."""
+    import ast
+    with open(APP) as f:
+        tree = ast.parse(f.read())
+    return next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
+                and any(getattr(t, "id", None) == name for t in n.targets))
 
 
 @unittest.skipIf(AppTest is None, "streamlit not installed")
@@ -57,15 +68,27 @@ class DashboardTest(unittest.TestCase):
         page = self.page()
         self.assertIn("in Antwerp · Tier 2 (supplies our direct suppliers)", page)  # event location and tier, in words
         self.assertIn("runs out of PE100 granulate on day", page)  # one-sentence summary, material by name
-        self.assertNotIn("(S08)", page.split("What to do now")[1].split("</ul>")[0])  # recommendation shows names only
+        for q in ("What happened", "What it means for us", "What we should do now"):  # the page in 10 seconds
+            self.assertIn(q, page)
+        avoided = re.search(r"\(€([\d,]+) avoided\)", r["recommendation"]).group(1)  # the effect, from the API's text
+        self.assertIn(f"Saves €{avoided} of lost profit for €{b['mitigation_extra_cost_eur']:,} extra cost.", page)
+        self.assertEqual(IDS.findall(re.sub(r"<[^>]+>", " ", page)), [])  # names only, no ids anywhere on the page
 
     def test_false_alarms_show_no_impact(self):
         for nid in ("N2", "N3", "N4"):
             with self.subTest(nid):
                 self.set("radio", "news", nid)
                 self.assertIn("No supply risk for our network", self.page())
+                self.assertIn("This is a deliberate false alarm in the demo.", self.page())
+                self.assertIn(app_text("FALSE_ALARMS")[nid], self.page())  # the plain explanation
                 self.assertEqual([t.label for t in self.at.tabs],
                                  ["Why no alert", "Risk monitoring", "Trace a product", "Ask a question"])
+
+    def test_sidebar_in_plain_words(self):
+        labels = self.at.radio(key="news").options
+        self.assertEqual([x.endswith("(false alarm)") for x in labels], [False, True, True, True])
+        self.assertEqual(IDS.findall(" ".join(labels)), [])
+        self.assertIn("How long might the outage last?", " ".join(h.value for h in self.at.sidebar.get("html")))
 
     def test_feed_item_custom_text_and_reset(self):
         self.set("button_group", "src", "Risk feed")
@@ -94,7 +117,7 @@ class DashboardTest(unittest.TestCase):
         self.at.chat_input[0].set_value("What if our main polymer granulate supplier cannot deliver for four weeks?").run()
         self.ok()
         self.assertEqual(len(self.at.chat_message), 2)
-        self.at.button(key="example1").click().run()  # "Which suppliers does PE100-110 depend on?"
+        self.at.button(key="example1").click().run()  # "Which suppliers does the PE100 pressure pipe 110mm ... depend on?"
         self.ok()
         self.assertEqual(len(self.at.chat_message), 4)
         self.assertIn("Tier 3 suppliers behind it", self.at.chat_message[3].markdown[0].value)
