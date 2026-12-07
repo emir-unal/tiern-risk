@@ -16,7 +16,7 @@ import sim  # noqa: E402
 from backend import api  # noqa: E402
 
 KEYS = {"event", "graph", "sim_no_mitigation", "sim_mitigated", "alternatives", "emails", "assumptions",
-        "scenario_table", "sensitivity", "weather", "prices", "recommendation"}
+        "scenario_table", "sensitivity", "weather", "prices", "market", "recommendation"}
 EVENT_KEYS = {"relevant", "company_id", "company_name", "location", "materials", "weeks", "confidence", "rationale"}
 
 
@@ -154,7 +154,7 @@ class NoFalseAlarms(unittest.TestCase):
                 self.assertIsNone(r["scenario_table"])
                 self.assertIsNone(r["sensitivity"])
                 self.assertIsNone(r["recommendation"])
-                self.assertEqual((r["weather"], r["prices"]), ([], []))
+                self.assertEqual((r["weather"], r["prices"], r["market"]), ([], [], []))
                 self.assertEqual((r["alternatives"], r["emails"]), ([], []))
                 self.assertTrue(r["event"]["rationale"])
 

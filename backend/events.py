@@ -13,6 +13,23 @@ with open(os.path.join(D, "supply_edges.csv")) as f:
     OUT_MATS = defaultdict(set)
     for r in csv.DictReader(f):
         OUT_MATS[r["src"]].add(r["material"])
+with open(os.path.join(D, "materials.csv")) as f:
+    MAT_NAMES = {r["id"]: r["name"] for r in csv.DictReader(f)}
+# material words in a news text -> material ids; only materials the supplier actually delivers count
+TEXT_MATS = [(re.compile(rx, re.I), ids) for rx, ids in (
+    (r"\bpe ?100\b|\bhdpe\b|polyethylen\w*|(?-i:\bPE\b)", {"M_PE100"}),
+    (r"polypropylen\w*|(?-i:\bPP\b)", {"M_PP"}),
+    (r"polyolefin\w*", {"M_PE100", "M_PP"}),
+    (r"\bpvc\b|polyvinyl\w*|\bvinyl\b", {"M_PVC"}),
+    (r"masterbatch", {"M_MB"}),
+    (r"stabili[sz]\w*", {"M_STAB"}),
+    (r"calcium carbonate|caco3|\bfiller\b", {"M_CACO3"}),
+    (r"packaging|\bfilm\b|\bcaps\b", {"M_PACK"}),
+    (r"ethylen\w*|cracker", {"M_ETH"}),
+    (r"naphtha", {"M_NAPH"}),
+    (r"chlor\w*", {"M_CL2"}),
+    (r"carbon black", {"M_CB"}),
+)]
 
 DISRUPTION = re.compile(
     r"\b(halt\w*|shut\w*|stop\w*|fire|explosion|outage|force majeure|fault|stoppage|closure|insolven\w*|strik\w*|walkout"
@@ -20,6 +37,9 @@ DISRUPTION = re.compile(
     # trade restrictions and geopolitics (EN + DE): sanctions, embargo, blockade, export/import/trade bans
     r"|sanction\w*|sanktion\w*|embargo\w*|blockade\w*|(?:export|import|trade)\s+(?:ban|restriction|control)s?"
     r"|(?:export|ausfuhr|einfuhr|import)verbot\w*"
+    # geopolitics (EN + DE): war (not a "price war"), armed conflict, unrest, coup, border closures, "disrupts"
+    r"|disrupt\w*|(?<!price\s)war|conflict\w*|unrest|riots?|coup|border\s+clos\w*"
+    r"|krieg\w*|konflikt\w*|unruhen|putsch|grenzschließung\w*"
     # German: fire, strike, flood, standstill, stopped, closed, interrupted, failure, breakdown, bankruptcy
     r"|feuer|streik\w*|hochwasser|überschwemm\w*|stillstand\w*|stillgelegt|stilllegung"
     r"|steh\w*(?:\W+\w+){0,4}?\W+still"  # "steht (für drei Wochen) still"
@@ -31,7 +51,8 @@ DISRUPTION = re.compile(
 # describes an ongoing outage.
 ALL_CLEAR = re.compile(
     r"\b(resum\w*|restarted|restarts|restarting|drill\w*|exercise\w*|no plans|ends?\s+after|ended|back to normal"
-    r"|lift(?:s|ed|ing)?|wieder aufgenommen|läuft wieder|laufen wieder|übung\w*|aufgehoben)\b", re.I)
+    r"|lift(?:s|ed|ing)?|resolv\w*|no\s+(?:disruption|impact|effect)s?|not\s+affected|unaffected"
+    r"|wieder aufgenommen|läuft wieder|laufen wieder|übung\w*|aufgehoben|nicht betroffen|keine auswirkung\w*)\b", re.I)
 CLAUSES = re.compile(r"[.;!?]+\s*|,?\s+(?:and|but|however|while|und|aber|jedoch|während)\s+", re.I)
 WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
          "twelve": 12, "fourteen": 14, "a": 1, "an": 1,
@@ -83,15 +104,29 @@ def disruption(text: str):
     return None, cleared
 
 
+def event_materials(sup: dict, *texts: str) -> tuple[list[str], str]:
+    """Materials the news names that this supplier delivers (first text that names any), else all it delivers.
+    -> (material ids, rationale fragment)."""
+    out = OUT_MATS[sup["id"]]
+    named = next((m & out for t in texts if (m := set().union(*(ids for rx, ids in TEXT_MATS if rx.search(t))) & out)),
+                 set())
+    names = ", ".join(MAT_NAMES.get(m, m) for m in sorted(named or out))
+    if not named:
+        return sorted(out), f"materials not named in the text: all it delivers ({names})"
+    whole = "" if named == out else "; the simulation still stops the whole site"
+    return sorted(named), f"materials named in the text: {names}{whole}"
+
+
 def keyword_event(text: str) -> dict:
     sup = find_supplier(text)
     kw, cleared = disruption(text)
     stated = duration_weeks(text)
     weeks = stated if stated is not None else DEFAULT_WEEKS
     relevant = bool(sup and kw and weeks >= MIN_WEEKS)
+    mats, mats_why = event_materials(sup, text) if relevant else ([], "")
     if relevant:
-        why = f"Keyword match (no LLM): supplier '{sup['name']}', disruption '{kw.group(0)}', outage {weeks:g} weeks"
-        why += "" if stated is not None else " (default, not stated in text)"
+        why = f"Keyword match (no LLM): supplier '{sup['name']}', disruption '{kw.group(0)}', outage {round(weeks, 2):g} weeks"
+        why += ("" if stated is not None else " (default, not stated in text)") + f"; {mats_why}"
     elif sup and kw:
         why = f"Keyword match (no LLM): '{sup['name']}' disruption lasts {weeks * 7:g} day(s), under {MIN_WEEKS:g} week, so buffer stock absorbs it"
     elif sup and cleared:
@@ -105,7 +140,7 @@ def keyword_event(text: str) -> dict:
         "company_id": sup["id"] if relevant else None,
         "company_name": sup["name"] if relevant else "",
         "location": sup["city"] if relevant else None,  # the supplier's site (suppliers.csv)
-        "materials": sorted(OUT_MATS[sup["id"]]) if relevant else [],
+        "materials": mats,
         "weeks": round(weeks, 2) if relevant else 0.0,
         "confidence": 0.5,
         "rationale": why,
@@ -196,7 +231,7 @@ def _llm_event(text: str) -> dict | None:
     all_clear = cleared and kw is None  # sanity guard: same all-clear rule as the keyword fallback
     relevant = (bool(j.get("relevant")) and sup is not None and weeks >= MIN_WEEKS and conf >= MIN_LLM_CONFIDENCE
                 and not all_clear)
-    mats = sorted(OUT_MATS[sup["id"]]) if relevant else []
+    mats, mats_why = event_materials(sup, str(j.get("material") or ""), text) if relevant else ([], "")
     loc = j.get("location").strip() if isinstance(j.get("location"), str) else None
     why = f"LLM ({LLM_MODEL}): {j.get('rationale') or ''}".strip()
     if all_clear and j.get("relevant"):
@@ -207,6 +242,8 @@ def _llm_event(text: str) -> dict | None:
         why += f" Outage {weeks * 7:g} day(s) is under {MIN_WEEKS:g} week, so buffer stock absorbs it."
     if relevant and not stated:
         why += f" Duration not stated: {DEFAULT_WEEKS:g} weeks assumed."
+    if relevant:
+        why += f" {mats_why[:1].upper()}{mats_why[1:]}."
     return {
         "relevant": relevant,
         "company_id": sup["id"] if relevant else None,

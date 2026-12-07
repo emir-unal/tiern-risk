@@ -82,6 +82,14 @@ class BadInput(unittest.TestCase):
         self.assertEqual(analyze(news_id="N1", weeks=0.5)["sim_no_mitigation"]["weeks"], 0.5)
 
 
+class Trace(unittest.TestCase):
+    def test_trace_endpoint(self):
+        t = api.trace_endpoint("PP-DR-200")
+        self.assertEqual(t["product"], "PP-DR-200")
+        self.assertTrue(all(m["links"] for m in t["materials"]))
+        self.assertEqual(status(lambda: api.trace_endpoint("NOPE")), (404, "unknown product NOPE"))
+
+
 class Feed(unittest.TestCase):
     """GET /feed (scan of data/news_feed.json, cached) and POST /analyze {"feed_id"}."""
 
