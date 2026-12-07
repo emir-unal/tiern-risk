@@ -303,5 +303,58 @@ class Prices(unittest.TestCase):
         self.assertEqual(r["weather"], [])  # offline, no cache
 
 
+class NewsFeed(unittest.TestCase):
+    def setUp(self):
+        from backend import news_feed
+        self.f = news_feed
+        self.feed = {n["id"]: n for n in news_feed.load_feed()}
+
+    def test_feed_is_synthetic_and_sized(self):
+        self.assertTrue(10 <= len(self.feed) <= 15)
+        self.assertTrue(all(n["synthetic"] is True and n["date"] and n["headline"] and n["body"] for n in self.feed.values()))
+        rel = [n for n in self.feed.values() if n["expected"]["company"]]
+        self.assertTrue(2 <= len(rel) <= 3)
+        self.assertTrue(all(n["expected"]["company"] in {s["id"] for s in events.SUPPLIERS} for n in rel))
+
+    def test_relevant_detected_noise_not_flagged(self):
+        rows = self.f.scan_feed()
+        keys = {"id", "date", "headline", "relevant", "supplier_id", "material", "weeks", "confidence", "method", "rationale"}
+        self.assertTrue(all(set(r) == keys for r in rows))
+        for r in rows:
+            exp = self.feed[r["id"]]["expected"]
+            with self.subTest(r["id"]):
+                self.assertEqual(r["relevant"], exp["company"] is not None)
+                self.assertEqual(r["supplier_id"], exp["company"])
+                if r["relevant"]:
+                    self.assertEqual((r["weeks"], r["method"]), (float(exp["weeks"]), "keyword"))
+                    self.assertTrue(r["material"])
+        flags = [r["relevant"] for r in rows]
+        self.assertEqual(flags, sorted(flags, reverse=True))  # relevant first
+
+    def test_tricky_noise(self):
+        rows = {r["id"]: r for r in self.f.scan_feed()}
+        for nid in ("F04", "F05", "F06", "F07", "F09"):  # same city / look-alike name / fire elsewhere / good news
+            self.assertFalse(rows[nid]["relevant"], nid)
+        self.assertIsNone(events.match_supplier("Polyvesta Foods"))  # LLM path must not fuzzy-match it either
+
+    def test_relevant_items_run_through_analyze(self):
+        from backend import api, weather
+        with mock.patch.object(weather.requests, "get", side_effect=weather.requests.ConnectionError("offline")), \
+                mock.patch.object(weather, "CACHE_FILE", os.path.join(os.path.dirname(__file__), "_no_cache.json")):
+            for nid in ("F01", "F02", "F03"):
+                with self.subTest(nid):
+                    r = api.analyze(text=self.f.text(self.feed[nid]))
+                    self.assertEqual(r["event"]["company_id"], self.feed[nid]["expected"]["company"])
+                    self.assertIsNotNone(r["sim_no_mitigation"])
+
+    def test_llm_method_label(self):
+        reply = {"supplier": "Rhine Crackers", "duration_weeks": 6, "relevant": True, "confidence": 0.9,
+                 "event_type": "fire", "rationale": "x"}
+        with fake_llm(lambda s, u: reply if "Rhine Crackers" in u else {"relevant": False, "confidence": 0.9}):
+            rows = self.f.scan_feed()
+        self.assertEqual((rows[0]["id"], rows[0]["method"], rows[0]["confidence"]), ("F01", "llm", 0.9))
+        self.assertEqual(sum(r["relevant"] for r in rows), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

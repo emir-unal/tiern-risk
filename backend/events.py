@@ -14,7 +14,7 @@ with open(os.path.join(D, "supply_edges.csv")) as f:
     for r in csv.DictReader(f):
         OUT_MATS[r["src"]].add(r["material"])
 
-DISRUPTION = re.compile(r"\b(halt\w*|shut\w*|fire|explosion|outage|force majeure|fault|stoppage|closure|insolven\w*)\b", re.I)
+DISRUPTION = re.compile(r"\b(halt\w*|shut\w*|stop\w*|fire|explosion|outage|force majeure|fault|stoppage|closure|insolven\w*|strik\w*|walkout|flood\w*)\b", re.I)
 WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "ten": 10, "twelve": 12}
 NUM = r"(\d+(?:\.\d+)?|" + "|".join(WORDS) + r")"
 WEEKS = re.compile(r"\b" + NUM + r"[\s-]+weeks?\b", re.I)
