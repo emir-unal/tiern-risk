@@ -123,8 +123,8 @@ def watch() -> dict:
     """Weather at every site and World Bank prices, with or without a news event; refreshed every 15 minutes."""
     try:
         return call("/signals")[0]
-    except Exception:  # an older API without /signals and no local fallback: the watchlist is empty
-        return {"weather": [], "market": []}
+    except Exception:  # an older API without /signals: say so instead of "no warning"
+        return {}
 
 
 @st.cache_data(show_spinner="Tracing the supply chain…")
@@ -195,11 +195,6 @@ def pair_label(key: str) -> str:
 def lbl(text: str, tone: str = "grey") -> str:
     """Small status label. red = problem, amber = affected or not confirmed, green = OK, grey = neutral."""
     return f'<span class="lbl {tone}">{esc(text)}</span>'
-
-
-def chip(text: str, tone: str = "grey", tag: str = "") -> str:
-    """Signal chip: label and value, optional small tag (e.g. "info only")."""
-    return f'<span class="chip {tone}">{esc(text)}' + (f'<span class="ctag">{esc(tag)}</span>' if tag else "") + "</span>"
 
 
 def stats(cells: list[tuple[str, str, str]]) -> str:
@@ -389,14 +384,6 @@ CSS = """<style>
 .deck-tooltip{transform:none!important;top:auto!important;left:auto!important;right:8px;bottom:36px}  /* map: info box in the empty south-east corner, never cut off */
 [class*="st-key-panel_"]{background:#fff;border:1px solid var(--border);border-radius:6px;padding:.5rem .9rem .35rem;gap:.3rem}
 .st-key-runway_head [data-testid="stButtonGroup"] button{min-height:1.9rem;padding:.1rem .7rem}
-/* chips (signals) */
-.chips{display:flex;flex-wrap:wrap;gap:.4rem}
-.chip{display:inline-flex;align-items:center;gap:.4rem;font-size:.84rem;border:1px solid var(--border);border-radius:999px;
-  padding:.15rem .7rem;background:#fff}
-.chip.amber{border-color:#FEC84B;background:#FFFAEB;color:#93370D}
-.chip.grey{color:var(--text)}
-.ctag{font-size:.66rem;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);
-  border:1px solid var(--border);border-radius:3px;padding:0 .3rem;background:#fff}
 /* product trace tree */
 .tree{font-size:.88rem;line-height:1.55}
 .tree details>summary{cursor:pointer;list-style-position:outside;margin-left:1rem}
@@ -645,12 +632,21 @@ def hits(products: list[str]) -> str:
 
 
 def watchlist() -> None:
-    """Weather and raw-material prices for the whole network, shown with or without a news event (GET /signals)."""
+    """Weather and raw-material prices for the whole network, shown with or without a news event (GET /signals).
+    With a supply event, the items that concern it are marked and the polymer example prices follow."""
     w = watch()
+    nodes = [n for n in (res.get("graph") or {}).get("nodes", []) if n.get("affected")] if ev["relevant"] else []
+    sites = {n["id"] for n in nodes if n.get("type") in ("supplier", "plant")}
+    mats = {n["id"] for n in nodes if n.get("type") == "material"} | set(ev.get("materials") or []) if ev["relevant"] else set()
+    ours = lbl("This outage", "red")
     with st.container(border=True, key="panel_watchlist"):
         title("Watchlist: weather and raw-material prices across our whole network",
               "Checked all the time, with or without news: 7-day forecast (Open-Meteo) at every supplier and plant "
-              "site, and monthly World Bank prices of what our polymers are made from.")
+              "site, and monthly World Bank prices of what our polymers are made from."
+              + (" Marked “This outage”: it concerns the supplier or materials in this news." if ev["relevant"] else ""))
+        if not w:
+            st.html('<p class="note">Watchlist not available: the API does not answer GET /signals (restart run.sh).</p>')
+            return
         c1, c2 = st.columns(2, gap="medium")
         lines = []
         for a in (x for x in w.get("weather") or [] if isinstance(x, dict) and x.get("alert")):
@@ -659,8 +655,9 @@ def watchlist() -> None:
             role = ROLE.get(a["tier"], "supplier") if a.get("tier") else "our plant"
             tag = {"illustrative": lbl("Example"), "offline": lbl("Cached forecast")}.get(a.get("source"), lbl("Forecast"))
             effect = hits(a.get("products") or []) or "No product of ours depends on it today (alternative supplier only)."
-            lines.append(f'<li>{tag}<b>{esc(kind[:1].upper() + kind[1:])}</b> at {esc(a.get("name", ""))} ({role}), '
-                         f'{esc(day_month(a.get("date")))}<div class="note">{esc(detail)}. {esc(effect)}</div></li>')
+            lines.append(f'<li>{ours if a.get("site_id") in sites else ""}{tag}<b>{esc(kind[:1].upper() + kind[1:])}</b> '
+                         f'at {esc(a.get("name", ""))} ({role}), {esc(day_month(a.get("date")))}'
+                         f'<div class="note">{esc(detail)}. {esc(effect)}</div></li>')
         c1.html('<div class="ttl">Weather</div>' + ('<ul class="rows">' + "".join(lines) + "</ul>" if lines else
                 '<p class="note">No storm, flood, heavy rain or heat warning at any of our sites in the next 7 days.</p>'))
         units = {"$/bbl": "per barrel", "$/mmbtu": "per MMBtu (energy unit)"}
@@ -673,79 +670,24 @@ def watchlist() -> None:
             price = f"${m['price']:,.2f} {units.get(m.get('unit'), m.get('unit', ''))}" if isinstance(m.get("price"), (int, float)) else ""
             moves = [f"{c:+g}% in {n} months" for c, n in ((m.get("change_3m_pct"), 3), (m.get("change_12m_pct"), 12))
                      if isinstance(c, (int, float))]
-            mats = [NAMES[x] for x in m.get("drives") or [] if x in NAMES]
-            effect = " ".join(x for x in ((f"Affects {and_list(mats)}." if mats else ""), hits(m.get("products") or [])) if x)
-            lines.append(f'<li>{lbl("Price jump", "amber") if m.get("alert") else ""}<b>{esc(str(m.get("commodity", "")))}</b>: '
+            names = [NAMES[x] for x in m.get("drives") or [] if x in NAMES]
+            effect = " ".join(x for x in ((f"Affects {and_list(names)}." if names else ""), hits(m.get("products") or [])) if x)
+            mine = ours if mats & set(m.get("drives") or []) else ""
+            lines.append(f'<li>{mine}{lbl("Price jump", "amber") if m.get("alert") else ""}'
+                         f'<b>{esc(str(m.get("commodity", "")))}</b>: '
                          f'{esc(" · ".join(x for x in [price + (f" ({month})" if month else "")] + moves if x))}'
                          f'<div class="note">{esc(effect)}</div></li>')
+        polymers = [f"{mname(str(p.get('material', '')))} €{p['price_eur_t']:,.0f}/t ({p['change_pct']:+g}%)"
+                    for p in res.get("prices") or [] if isinstance(p, dict)
+                    and isinstance(p.get("price_eur_t"), (int, float)) and isinstance(p.get("change_pct"), (int, float))]
         c2.html('<div class="ttl">Raw-material prices (World Bank, real data)</div>'
-                + ('<ul class="rows">' + "".join(lines) + "</ul>" if lines else '<p class="note">No World Bank data.</p>'))
+                + ('<ul class="rows">' + "".join(lines) + "</ul>" if lines else '<p class="note">No World Bank data.</p>')
+                + (f'<p class="note">{lbl("Example data")}Polymer prices: {esc(" · ".join(polymers))}. '
+                   "Synthetic, not used in the loss.</p>" if polymers else ""))
 
 
 def signals() -> None:
     watchlist()
-    rows = lambda key: [x for x in res.get(key) or [] if isinstance(x, dict)]  # noqa: E731
-    if ev["relevant"]:
-        chips = []
-        for w in rows("weather"):
-            if w.get("alert"):
-                kind = str(w["alert"]).removeprefix("ILLUSTRATIVE ").split(":")[0]
-                chips.append(chip(f"{kind[:1].upper()}{kind[1:]} · {w.get('name', '')}", "amber",
-                                  "illustrative" if w.get("source") == "illustrative" else day_month(w.get("date"))))
-        for p in rows("prices"):
-            if isinstance(p.get("change_pct"), (int, float)):
-                chips.append(chip(f"{mname(str(p.get('material', '')))} price {p['change_pct']:+g}%", "grey", "info only"))
-        for m in rows("market"):
-            if m.get("alert"):
-                chips.append(chip(str(m["alert"]), "grey", "info only"))
-        st.html('<div class="chips">' + "".join(chips) + "</div>" if chips
-                else '<p class="note">No weather warning and no price signal for the affected sites and materials.</p>')
-        with st.expander("Details: weather, polymer prices, oil and gas prices"):
-            c1, c2, c3 = st.columns(3, gap="medium")
-            with c1.container(border=True, key="panel_weather"):
-                title("Weather at the affected sites", "7-day forecast for the suppliers and plants hit by the outage")
-                weather = [w for w in rows("weather") if w.get("alert")]
-                if weather:
-                    lines = []
-                    for w in weather:
-                        alert = str(w["alert"]).removeprefix("ILLUSTRATIVE ")
-                        tag = lbl("Example") if w.get("source") == "illustrative" else lbl("Forecast")
-                        lines.append(f'<li>{tag}<b>{esc(w.get("name", w.get("supplier_id", "")))}</b>: '
-                                     f"{esc(alert[:1].upper() + alert[1:])}</li>")
-                    st.html('<ul class="rows">' + "".join(lines) + "</ul>")
-                else:
-                    st.html('<p class="note">No weather warning.</p>')
-            with c2.container(border=True, key="panel_prices"):
-                title("Polymer prices (example data)", "Illustrative synthetic series, not market data. Not used in the loss.")
-                lines = []
-                for p in rows("prices"):
-                    name = mname(str(p.get("material", "")))
-                    price = f"€{p['price_eur_t']:,.0f} per tonne" if isinstance(p.get("price_eur_t"), (int, float)) else ""
-                    change = f"{p['change_pct']:+g}%" if isinstance(p.get("change_pct"), (int, float)) else ""
-                    alert = str(p.get("alert") or "").removesuffix(" (illustrative)").removeprefix(f"{name} ")
-                    lines.append(f'<li>{lbl("Price jump", "amber") if alert else ""}<b>{esc(name)}</b>: '
-                                 + esc(" · ".join(x for x in (price, alert or change) if x)) + "</li>")
-                st.html('<ul class="rows">' + "".join(lines) + "</ul>" if lines else '<p class="note">No price data.</p>')
-            with c3.container(border=True, key="panel_market"):
-                title("Oil and gas prices (World Bank, real data)",
-                      "Monthly prices of what our polymers are made from. Not used in the loss.")
-                units = {"$/bbl": "per barrel", "$/mmbtu": "per MMBtu (energy unit)"}
-                lines = []
-                for m in rows("market"):
-                    try:
-                        month = datetime.strptime(str(m.get("month")), "%Y-%m").strftime("%b %Y")
-                    except ValueError:
-                        month = str(m.get("month", ""))
-                    price = f"${m['price']:,.2f} {units.get(m.get('unit'), m.get('unit', ''))}" if isinstance(m.get("price"), (int, float)) else ""
-                    moves = " · ".join(f"{c:+g}% in {n} months" for c, n in ((m.get("change_3m_pct"), 3), (m.get("change_12m_pct"), 12))
-                                       if isinstance(c, (int, float)))
-                    affects = [NAMES[x] for x in m.get("drives") or [] if x in NAMES]
-                    why = f"Affects {and_list(affects)}" + (f": {m['why']}" if m.get("why") else "") if affects else m.get("why", "")
-                    lines.append(f'<li>{lbl("Price jump", "amber") if m.get("alert") else ""}<b>{esc(str(m.get("commodity", "")))}</b>: '
-                                 f'{esc(" · ".join(x for x in (price, month) if x))}<br>{esc(moves)}'
-                                 f'<div class="note">{esc(why)}.</div></li>')
-                st.html('<ul class="rows">' + "".join(lines) + "</ul>" if lines
-                        else '<p class="note">No World Bank series drives the affected materials.</p>')
     if scan:
         flagged = [f for f in scan if f["relevant"]]
         with st.expander(f"Risk feed: {len(flagged)} of {len(scan)} scanned news items are a supply risk"):
