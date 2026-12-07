@@ -17,7 +17,7 @@ from backend import api  # noqa: E402
 
 KEYS = {"event", "graph", "sim_no_mitigation", "sim_mitigated", "alternatives", "emails", "assumptions",
         "scenario_table", "sensitivity", "weather", "prices", "recommendation"}
-EVENT_KEYS = {"relevant", "company_id", "company_name", "materials", "weeks", "confidence", "rationale"}
+EVENT_KEYS = {"relevant", "company_id", "company_name", "location", "materials", "weeks", "confidence", "rationale"}
 
 
 def analyze(**body):
@@ -41,6 +41,7 @@ class N1Polyvest(unittest.TestCase):
         ev = self.r["event"]
         self.assertTrue(ev["relevant"])
         self.assertEqual((ev["company_id"], ev["weeks"], ev["materials"]), ("S11", 4.0, ["M_PE100", "M_PP"]))
+        self.assertEqual(ev["location"], "Antwerp")
 
     def test_figures_come_from_sim(self):
         self.assertEqual(self.r["sim_no_mitigation"], json.loads(json.dumps(sim.simulate("S11", 4, mitigate=False))))
