@@ -117,7 +117,10 @@ def section(key: str) -> None:
 
 def show(data) -> None:
     df = table(data)
-    st.dataframe(df, hide_index=True) if df is not None else st.json(data, expanded=False)
+    if df is not None:
+        st.dataframe(df, hide_index=True)
+    else:
+        st.json(data, expanded=False)
 
 
 # ---------- page ----------
@@ -164,12 +167,16 @@ with st.sidebar:
         st.badge("Graph: Neo4j (Cypher)" if neo else "Graph: CSV fallback", color="violet" if neo else "gray")
     if ev["relevant"]:
         st.subheader("External signals")
-        for key, title in (("weather", "Weather"), ("prices", "Prices")):
-            st.caption(title)
-            if res.get(key):
-                show(res[key])
-            else:
-                st.caption(f"No {title.lower()} alert for the affected supply chain.")
+        weather = [w for w in res.get("weather") or [] if w.get("alert")]
+        prices = [p for p in res.get("prices") or [] if p.get("alert")]
+        for w in weather:
+            st.warning(f"**{w.get('name', w.get('supplier_id', ''))}:** {w['alert']}", icon="⛈️")
+        for p in prices:
+            st.warning(p["alert"], icon="📈")
+        if not weather:
+            st.caption("No weather alert for the affected suppliers (7-day forecast).")
+        if not prices:
+            st.caption("No price alert for the affected materials.")
 
 st.title("Supply Chain Risk Command Center")
 st.caption("⚠️ All companies, plants and figures are synthetic demo data. E-mails are drafts only, never sent.")
