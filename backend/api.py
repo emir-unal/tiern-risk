@@ -2,6 +2,7 @@
 import importlib
 import json
 import os
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -10,13 +11,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 import sim
-from backend import chat, events, graph, mail_draft
+from backend import chat, events, graph, mail_draft, news_feed
 
 D = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
 DATA = sim.load()  # (suppliers, edges, inventory, products, bom, alternatives, materials), loaded once
 SUPPLIERS, ALTS, MATS = DATA[0], DATA[5], DATA[6]
 with open(os.path.join(D, "news_events.json")) as f:
     NEWS = {n["id"]: n for n in json.load(f)}
+FEED = {n["id"]: n for n in news_feed.load_feed()}  # data/news_feed.json, synthetic
 
 ASSUMPTIONS = [
     "All companies, plants and numbers are synthetic (gen_data.py).",
@@ -36,6 +38,7 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], all
 
 class AnalyzeReq(BaseModel):
     news_id: str | None = None
+    feed_id: str | None = None
     text: str | None = None
     weeks: float | None = None
 
@@ -139,7 +142,10 @@ def extras(g: dict, materials: set[str]) -> tuple[list, list]:
     return weather, prices
 
 
-def analyze(news_id: str | None = None, text: str | None = None, weeks: float | None = None) -> dict:
+def analyze(news_id: str | None = None, text: str | None = None, weeks: float | None = None,
+            feed_id: str | None = None) -> dict:
+    if text is None and feed_id:
+        text = news_feed.text(FEED[feed_id])  # the endpoint checks feed_id first (404)
     if text is None:
         n = NEWS[news_id]  # the endpoint checks news_id first (404)
         text = f"{n['headline']}. {n['body']}"
@@ -197,16 +203,34 @@ def news():
     return [{k: v for k, v in n.items() if k != "expected"} for n in NEWS.values()]
 
 
+_feed_cache: dict[str, list] = {}  # "llm" | "keyword" -> scan_feed() rows, once per server start and mode
+_feed_lock = threading.Lock()
+
+
+@app.get("/feed")
+def feed():
+    """news_feed.scan_feed(): every item of data/news_feed.json through event extraction, relevant first.
+    Scanned once per mode (with/without OPENAI_API_KEY) and kept in memory: a dashboard refresh costs no LLM calls."""
+    mode = "llm" if os.getenv("OPENAI_API_KEY") else "keyword"
+    with _feed_lock:  # concurrent first requests scan once
+        if mode not in _feed_cache:
+            _feed_cache[mode] = news_feed.scan_feed()
+        return _feed_cache[mode]
+
+
 @app.post("/analyze")
 def analyze_endpoint(req: AnalyzeReq):
+    """Input precedence: non-blank text, then feed_id, then news_id."""
     text = (req.text or "").strip() or None  # blank text counts as no text
-    if not req.news_id and not text:
-        raise HTTPException(422, "give news_id or a non-empty text")
-    if not text and req.news_id not in NEWS:
+    if not req.news_id and not req.feed_id and not text:
+        raise HTTPException(422, "give news_id, feed_id or a non-empty text")
+    if not text and req.feed_id and req.feed_id not in FEED:
+        raise HTTPException(404, f"unknown feed_id {req.feed_id}")
+    if not text and not req.feed_id and req.news_id not in NEWS:
         raise HTTPException(404, f"unknown news_id {req.news_id}")
     check_weeks(req.weeks)
     try:
-        return analyze(req.news_id, text, req.weeks)
+        return analyze(req.news_id, text, req.weeks, None if text else req.feed_id)
     except Exception as e:  # a bug, not bad input: say what broke instead of a misleading 404
         raise HTTPException(500, f"analyze failed: {type(e).__name__}: {e}") from e
 

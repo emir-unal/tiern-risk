@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# One command for the demo: ./run.sh            (uses .env if present: OpenAI key, Neo4j)
-#                             ./run.sh --offline  (ignores keys and Neo4j: keyword extraction + CSV graph)
+# One command for the demo: ./run.sh                 (uses .env if present: OpenAI key, Neo4j)
+#                             ./run.sh --offline       (ignores keys and Neo4j: keyword extraction + CSV graph)
+#                             ./run.sh --demo-weather  (WEATHER_DEMO=1: one ILLUSTRATIVE storm alert at Polyvest, Antwerp)
+# Flags combine, e.g. ./run.sh --offline --demo-weather
 # Creates/uses .venv, installs requirements, starts the API (:8000) and the dashboard (:8501). Ctrl-C stops both.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -8,7 +10,13 @@ cd "$(dirname "$0")"
 API_PORT="${API_PORT:-8000}"
 UI_PORT="${UI_PORT:-8501}"
 OFFLINE=0
-[ "${1:-}" = "--offline" ] && OFFLINE=1
+for arg in "$@"; do
+  case "$arg" in
+    --offline) OFFLINE=1 ;;
+    --demo-weather) export WEATHER_DEMO=1 ;;
+    *) echo "Unknown option $arg (use --offline, --demo-weather)"; exit 1 ;;
+  esac
+done
 
 # Python >= 3.11
 PY="${PYTHON:-}"
@@ -39,6 +47,7 @@ if [ "$OFFLINE" = 1 ]; then
 elif [ -f .env ]; then
   set -a; . ./.env; set +a
 fi
+[ "${WEATHER_DEMO:-}" = 1 ] && echo "Demo weather: one ILLUSTRATIVE storm alert at Polyvest (Antwerp), labelled as such"
 
 for p in "$API_PORT" "$UI_PORT"; do
   if lsof -nP -iTCP:"$p" -sTCP:LISTEN >/dev/null 2>&1; then
