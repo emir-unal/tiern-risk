@@ -74,7 +74,7 @@ class N1Polyvest(unittest.TestCase):
         a = self.r["assumptions"]
         self.assertEqual(a[: len(api.ASSUMPTIONS)], api.ASSUMPTIONS)
         self.assertEqual(len(a), len(api.ASSUMPTIONS) + n_inferred)
-        self.assertTrue(all("S11 -> S02" in x for x in a[len(api.ASSUMPTIONS):]))
+        self.assertTrue(all("Polyvest Petrochemicals (S11) -> Baltic Compounds (S02)" in x for x in a[len(api.ASSUMPTIONS):]))
 
     def test_alternatives_ranked(self):
         alts = self.r["alternatives"]
@@ -107,6 +107,9 @@ class N1Polyvest(unittest.TestCase):
     def test_recommendation_uses_only_sim_and_alternative_figures(self):
         rec, no, mit = self.r["recommendation"], self.r["sim_no_mitigation"], self.r["sim_mitigated"]
         self.assertTrue(rec.startswith("Order from Gulf Polymers Trading (S08): 297 t PE100 + 195 t PP, ready in 9 days"))
+        self.assertTrue(rec.endswith("; remaining shortage: Werk Hamm PE100 granulate from day 38."))
+        self.assertIn("Inferred (unverified) link used: Polyvest Petrochemicals (S11) -> Baltic Compounds (S02), "
+                      "PE100 granulate, share 40% (inferred: customs/shipping data)", self.r["assumptions"])
         for n in (no["total_lost_margin_eur"], mit["total_lost_margin_eur"], mit["mitigation_extra_cost_eur"],
                   no["total_lost_margin_eur"] - mit["total_lost_margin_eur"]):
             self.assertIn(f"€{n:,}", rec)
@@ -154,7 +157,7 @@ class UpstreamRisk(unittest.TestCase):
         flagged = {a["supplier_id"] for a in r["alternatives"] if a["upstream_risk"]}
         self.assertEqual(flagged, {"S08"})  # Gulf buys from Nordlyst S12, which depends on S16 (inferred)
         self.assertNotIn("S08", {m["supplier_id"] for m in r["emails"]})
-        self.assertTrue(any("S16 -> S12" in x for x in r["assumptions"]))
+        self.assertTrue(any("(S16) -> Nordlyst Polyolefins (S12)" in x for x in r["assumptions"]))
 
 
 class Errors(unittest.TestCase):

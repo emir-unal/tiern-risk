@@ -66,7 +66,9 @@ emails: [ {supplier_id: str = "S08", material: str = "M_PP" (first of materials)
          # one draft per supplier (N1: S08, S09, S22): top 3 suppliers without upstream_risk, all their alternatives' materials
          # in rank order; draft_email(supplier_id, "M_PP,M_PE100", ...) gets them comma separated. Drafts only, never sent
 assumptions: [str] = ["All companies, plants and numbers are synthetic (gen_data.py).", ...,
-                      "Inferred (unverified) link used: S11 -> S02 M_PE100 share 40% (inferred: customs/shipping data)"]
+                      "Inferred (unverified) link used: Polyvest Petrochemicals (S11) -> Baltic Compounds (S02), PE100 granulate,
+                      share 40% (inferred: customs/shipping data)"]
+              # user-facing texts (assumptions, recommendation) name plants and materials, suppliers as "Name (S08)"; ids stay in the JSON fields
 scenario_table: [ {weeks: float = 4, mitigation: bool = false, total_lost_meters: int = 165181, total_lost_margin_eur: int = 365367,
                    total_lost_revenue_eur: int = 1655036, mitigation_extra_cost_eur: int = 0,
                    first_shortage_day: {"P_HAM/M_PE100": 26, ...}} ]    # 6 rows: weeks 2/4/8 x mitigation false/true; null if not relevant
@@ -80,7 +82,7 @@ prices:  [ {material: str, price_eur_t: float, change_pct: float, alert: str} ] 
          *(illustrative: {"M_PE100", 1265.0, 5.4, "PE100 +5.4% in 4 weeks"})*
 recommendation: str|null = "Order from Gulf Polymers Trading (S08): 297 t PE100 + 195 t PP, ready in 9 days; Iberia Resins (S09):
                 233 t PE100 + 52 t PP, ready in 10 days. This cuts the lost margin from €365,367 to €39,725 (€325,642 avoided)
-                for €62,754 extra purchasing cost; remaining shortage from P_HAM/M_PE100 day 38."
+                for €62,754 extra purchasing cost; remaining shortage: Werk Hamm PE100 granulate from day 38."
                 # no LLM: tons = sim_mitigated.mitigation_volumes_t, days = alternatives.ready_in_days, € = sim totals;
                 # suppliers by ready day; flags "(needs qualification)" / "(upstream risk ...)"; null if not relevant.
                 # No production loss: "No production loss and no safety-stock breach expected ..." or, if safety stock
