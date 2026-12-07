@@ -227,19 +227,33 @@ class DashboardTest(unittest.TestCase):
         self.click("see_mails")
         self.assertEqual([t.value for t in self.at.text_input if t.key.startswith("dlg_")], [r["emails"][0]["subject"]])
 
-    def test_signals_are_chips(self):
-        signals = ([{"alert": "ILLUSTRATIVE storm and flood warning: 110 km/h gusts", "value": 110.0, "date": "2026-12-09",
-                     "source": "illustrative", "supplier_id": "S11", "name": "Polyvest Petrochemicals"}],
-                   [{"material": "M_PE100", "price_eur_t": 1440.0, "change_pct": 20.0, "alert": "PE100 granulate +20%"}],
-                   [])
-        st.cache_data.clear()  # analyze() is cached per process
+    def test_signals_mark_this_outage(self):
+        watch = {"weather": [{"alert": "ILLUSTRATIVE storm and flood warning: 110 km/h gusts", "value": 110.0,
+                              "date": "2026-12-09", "source": "illustrative", "site_id": "S11", "name": "Polyvest Petrochemicals",
+                              "type": "supplier", "tier": 2, "products": ["PE100-110"]},
+                             {"alert": "Heavy rain: 30 mm", "value": 30.0, "date": "2026-12-08", "source": "open-meteo",
+                              "site_id": "S10", "name": "AsiaPoly Export", "type": "supplier", "tier": 1, "products": []}],
+                 "market": [{"commodity": "Crude oil, Brent", "unit": "$/bbl", "month": "2026-11", "price": 95.3,
+                             "change_3m_pct": 4.8, "change_12m_pct": 49.8, "alert": "Brent +49.8%",
+                             "drives": ["M_PE100"], "products": ["PE100-110"]},
+                            {"commodity": "Natural gas, Europe", "unit": "$/mmbtu", "month": "2026-11", "price": 28.37,
+                             "change_3m_pct": 34.4, "change_12m_pct": 172.3, "alert": "gas", "drives": ["M_PVC"],
+                             "products": ["PVC-SW-160"]}]}
+        prices = [{"material": "M_PE100", "price_eur_t": 1440.0, "change_pct": 20.0, "alert": "PE100 granulate +20%"}]
+        st.cache_data.clear()  # analyze() and watch() are cached per process
         self.addCleanup(st.cache_data.clear)
-        with mock.patch.object(api, "extras", lambda g, m: signals):
+        with mock.patch.object(api, "extras", lambda g, m: ([], prices, [])), \
+                mock.patch.object(api, "signals_endpoint", lambda: watch):
             self.at = AppTest.from_file(APP, default_timeout=120).run()
             self.ok()
-        text = self.text()
-        self.assertIn("Storm and flood warning · Polyvest Petrochemicalsillustrative", text)
-        self.assertIn("PE100 granulate price +20%info only", text)
+        items = [re.sub(r"<[^>]+>", "", x) for x in re.findall(r"<li>.*?</li>", self.page())]
+        mark = {x.split(":")[0].split(" at ")[0]: x.startswith("This outage") for x in items
+                if "Polyvest" in x or "AsiaPoly" in x or "Brent" in x or "Natural gas" in x}
+        self.assertEqual(sum(mark.values()), 2, mark)  # Polyvest storm and Brent (drives PE100); not AsiaPoly, not gas
+        self.assertTrue(any(x.startswith("This outage") and "Polyvest" in x for x in items))
+        self.assertTrue(any(x.startswith("This outage") and "Brent" in x for x in items))
+        self.assertIn("Polymer prices: PE100 granulate €1,440/t (+20%)", self.text())
+        self.assertNotIn("info only", self.text())
 
     def test_chat_answers_in_the_ask_tab(self):
         self.at.chat_input[0].set_value("What if our main polymer granulate supplier cannot deliver for four weeks?").run()
