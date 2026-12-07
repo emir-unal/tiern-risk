@@ -1,6 +1,8 @@
 """REST orchestration. Owner: C.  Run from the repo root: uvicorn backend.api:app --reload"""
+import importlib
 import json
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 from fastapi import FastAPI, HTTPException
@@ -24,6 +26,9 @@ ASSUMPTIONS = [
     "PE100/PP need qualification time at a new supplier.",
     "Plant stock only decreases by the amount of lost input; it is not refilled after the outage.",
 ]
+
+EXT_POOL = ThreadPoolExecutor(8)  # optional sources (A's weather.py, prices.py): may be missing, fail or hang
+EXT_TIMEOUT = 4.0  # seconds for all optional sources together
 
 app = FastAPI(title="Tier-N Supply Chain Risk (synthetic data)")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
@@ -62,6 +67,32 @@ def alternatives(disrupted: str, materials: set[str], hit_nodes: set[str]) -> li
     return [dict(r, rank=i + 1) for i, r in enumerate(rows)]
 
 
+def _optional(module: str, fn: str):
+    try:
+        return getattr(importlib.import_module(f"backend.{module}"), fn)
+    except Exception:  # not written yet or broken at import: the field stays []
+        return None
+
+
+def extras(g: dict, materials: set[str]) -> tuple[list, list]:
+    """weather alerts for affected suppliers, price alerts for affected materials. [] for any source that
+    is missing, raises, returns junk or is slower than EXT_TIMEOUT: they can never break /analyze."""
+    get_risk, price_alerts = _optional("weather", "get_risk"), _optional("prices", "price_alerts")
+    sups = [n for n in g["nodes"] if n["type"] == "supplier" and n["affected"] and n["lat"] is not None]
+    wf = [(n, EXT_POOL.submit(get_risk, n["lat"], n["lon"])) for n in sups] if get_risk else []
+    pf = EXT_POOL.submit(price_alerts) if price_alerts else None
+    deadline = time.monotonic() + EXT_TIMEOUT
+
+    def result(f):
+        try:
+            return [x for x in f.result(timeout=max(0.0, deadline - time.monotonic())) or [] if isinstance(x, dict)]
+        except Exception:
+            return []
+    weather = [{**a, "supplier_id": n["id"], "name": n["name"]} for n, f in wf for a in result(f)]
+    prices = [p for p in result(pf) if p.get("material") in materials] if pf else []
+    return weather, prices
+
+
 def analyze(news_id: str | None = None, text: str | None = None, weeks: float | None = None) -> dict:
     if text is None:
         n = NEWS[news_id]  # KeyError -> 404 in the endpoint
@@ -71,7 +102,8 @@ def analyze(news_id: str | None = None, text: str | None = None, weeks: float | 
     except Exception:  # LLM down or malformed answer: the demo must keep working
         ev = events.keyword_event(text)
     out = {"event": ev, "graph": None, "sim_no_mitigation": None, "sim_mitigated": None,
-           "alternatives": [], "emails": [], "assumptions": ASSUMPTIONS, "scenario_table": None, "sensitivity": None}
+           "alternatives": [], "emails": [], "assumptions": ASSUMPTIONS, "scenario_table": None, "sensitivity": None,
+           "weather": [], "prices": []}
     sid = ev["company_id"]
     if not ev["relevant"] or sid not in SUPPLIERS:
         return out
@@ -79,17 +111,20 @@ def analyze(news_id: str | None = None, text: str | None = None, weeks: float | 
     no_mit = sim.simulate(sid, w, mitigate=False, data=DATA)
     g = graph.get_graph([sid])
     hit_nodes = {n["id"] for n in g["nodes"] if n["affected"]}
-    alts = alternatives(sid, {p["material"] for p in no_mit["affected_paths"]} or set(ev["materials"]), hit_nodes)
+    mats = {p["material"] for p in no_mit["affected_paths"]} or set(ev["materials"])
+    alts = alternatives(sid, mats, hit_nodes)
     top = [a for a in alts if not a["upstream_risk"]][:3]
     with ThreadPoolExecutor(3) as pool:  # mail_draft may call an LLM: draft the 3 e-mails in parallel
         drafts = pool.map(lambda a: mail_draft.draft_email(a["supplier_id"], a["material"], w, {"event": ev}), top)
         emails = [{"supplier_id": a["supplier_id"], "material": a["material"], **d} for a, d in zip(top, drafts)]
+    weather, prices = extras(g, mats)
     inferred = [f"Inferred (unverified) link used: {e['src']} -> {e['dst']} {e['material']} "
                 f"share {e['share']:.0%} ({e.get('evidence', 'no evidence')})"
                 for e in g["edges"] if e["affected"] and not e["verified"]]
     out.update(graph=g, sim_no_mitigation=no_mit, sim_mitigated=sim.simulate(sid, w, mitigate=True, data=DATA),
                alternatives=alts, emails=emails, assumptions=ASSUMPTIONS + inferred,
-               scenario_table=sim.scenario_table(sid, DATA), sensitivity=sim.sensitivity(sid, w, DATA))
+               scenario_table=sim.scenario_table(sid, DATA), sensitivity=sim.sensitivity(sid, w, DATA),
+               weather=weather, prices=prices)
     return out
 
 
