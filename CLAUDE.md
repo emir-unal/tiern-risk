@@ -72,7 +72,7 @@ weather: [ {supplier_id: str, name: str, alert: str, value: float, date: str} ] 
 prices:  [ {material: str, price_eur_t: float, change_pct: float, alert: str} ]   always present: affected materials only; [] if no module yet/none/error/offline/>4 s
          *(illustrative: {"M_PE100", 1265.0, 5.4, "PE100 +5.4% in 4 weeks"})*
 ```
-Sources of the optional fields (A, proposed, A confirms): `weather.get_risk(lat:float, lon:float)->[{"alert":str,"value":float,"date":str}]`,
+Sources of the optional fields (A): `weather.site_alerts(lat:float, lon:float)->[{"alert":str,"value":float,"date":str}]`,
 called per affected supplier (C adds supplier_id/name); `prices.price_alerts()->[{"material","price_eur_t","change_pct","alert"}]`.
 C calls both only if the module exists, in a thread pool with try/except and a 4 s budget: they can never break `/analyze`.
 Errors: unknown `news_id` → 404; neither `news_id` nor `text` → 422. `POST /simulate` unknown `supplier_id` → 404.

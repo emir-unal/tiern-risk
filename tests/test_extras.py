@@ -30,7 +30,7 @@ class Extras(unittest.TestCase):
 
     def test_working_modules(self):
         alert = {"alert": "heavy snow", "value": 25.0, "date": "2026-12-09"}
-        r = analyze_with(module(get_risk=lambda lat, lon: [alert]),
+        r = analyze_with(module(site_alerts=lambda lat, lon: [alert]),
                          module(price_alerts=lambda: [{"material": "M_PE100", "price_eur_t": 1265.0, "change_pct": 5.4, "alert": "up"},
                                                       {"material": "M_PVC", "price_eur_t": 900.0, "change_pct": 1.0, "alert": "flat"}]))
         self.assertEqual({w["supplier_id"] for w in r["weather"]}, N1_SUPPLIERS)
@@ -40,9 +40,10 @@ class Extras(unittest.TestCase):
     def test_broken_modules_give_empty_lists(self):
         def boom(*a):
             raise RuntimeError("Open-Meteo down")
-        for w, p in ((module(get_risk=boom), module(price_alerts=boom)),        # raises
+        for w, p in ((module(site_alerts=boom), module(price_alerts=boom)),        # raises
                      (module(), module()),                                       # function missing
-                     (module(get_risk=lambda *a: "junk"), module(price_alerts=lambda: None))):  # bad return
+                     (module(site_alerts=lambda *a: "junk"), module(price_alerts=lambda: None)),  # bad return
+                     (module(get_risk=lambda *a: {"source": "x", "alerts": ["snow"]}), module())):  # only the dict-shaped get_risk
             with self.subTest(w=w, p=p):
                 r = analyze_with(w, p)
                 self.assertEqual((r["weather"], r["prices"]), ([], []))
@@ -54,7 +55,7 @@ class Extras(unittest.TestCase):
             return [{"alert": "late", "value": 1.0, "date": "x"}]
         with mock.patch.object(api, "EXT_TIMEOUT", 0.2):
             t = time.perf_counter()
-            r = analyze_with(module(get_risk=slow), module(price_alerts=slow))
+            r = analyze_with(module(site_alerts=slow), module(price_alerts=slow))
             self.assertLess(time.perf_counter() - t, 1.0)
         self.assertEqual((r["weather"], r["prices"]), ([], []))
 

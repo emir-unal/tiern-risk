@@ -77,9 +77,9 @@ def _optional(module: str, fn: str):
 def extras(g: dict, materials: set[str]) -> tuple[list, list]:
     """weather alerts for affected suppliers, price alerts for affected materials. [] for any source that
     is missing, raises, returns junk or is slower than EXT_TIMEOUT: they can never break /analyze."""
-    get_risk, price_alerts = _optional("weather", "get_risk"), _optional("prices", "price_alerts")
+    site_alerts, price_alerts = _optional("weather", "site_alerts"), _optional("prices", "price_alerts")
     sups = [n for n in g["nodes"] if n["type"] == "supplier" and n["affected"] and n["lat"] is not None]
-    wf = [(n, EXT_POOL.submit(get_risk, n["lat"], n["lon"])) for n in sups] if get_risk else []
+    wf = [(n, EXT_POOL.submit(site_alerts, n["lat"], n["lon"])) for n in sups] if site_alerts else []
     pf = EXT_POOL.submit(price_alerts) if price_alerts else None
     deadline = time.monotonic() + EXT_TIMEOUT
 
