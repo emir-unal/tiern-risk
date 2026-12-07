@@ -179,7 +179,7 @@ with st.sidebar:
         for p in prices:
             st.warning(str(p["alert"]), icon="📈")
         if not weather:
-            st.caption("No weather alert for the affected suppliers (7-day forecast).")
+            st.caption("No weather alert for the affected suppliers and plants (7-day forecast).")
         if not prices:
             st.caption("No price alert for the affected materials.")
 
