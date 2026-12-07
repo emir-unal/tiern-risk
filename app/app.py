@@ -1,13 +1,16 @@
 """TierN Risk dashboard. Owner: D.  Run from the repo root: streamlit run app/app.py
 Reads the REST API (API_URL, default http://localhost:8000); if it is down, runs the backend in-process.
-Displays only what /analyze returns: no business numbers are computed here. Optional response fields
-(scenario_table, sensitivity, weather, prices, stock_t_by_day, recommendation) are shown when present, hidden otherwise.
+Displays only what the API returns: no business numbers are computed here. Optional response fields
+(scenario_table, sensitivity, weather, prices, market, stock_t_by_day, recommendation) are shown when present.
+Plain language first: every panel says what it shows, the "How to read this page" popover explains the terms.
 """
 import os
 import re
 import sys
 import textwrap
+from datetime import datetime
 from html import escape as esc
+from urllib.parse import parse_qsl, quote
 
 import altair as alt
 import pandas as pd
@@ -22,20 +25,44 @@ TEXT, MUTED, BORDER = "#1F2328", "#6B7280", "#E5E7EB"
 RED, AMBER, GREEN, GREY = "#B42318", "#B54708", "#067647", "#D0D5DD"  # status colours carry meaning only
 TINT = {RED: "#FEF3F2", AMBER: "#FFFAEB", GREEN: "#ECFDF3", GREY: "#FFFFFF"}
 GV_FONT = "Helvetica,Arial,sans-serif"  # Graphviz sizes boxes with Helvetica metrics; the browser draws a system font
-SCENARIO = alt.Color("scenario:N", legend=alt.Legend(orient="top", title=None),
-                     scale=alt.Scale(domain=["No mitigation", "Mitigated"], range=[RED, GREEN]))
+NOTHING, ORDERS = "Do nothing", "Recommended orders"
+SCENARIO = alt.Color("scenario:N", legend=alt.Legend(orient="top", title=None, labelLimit=0),
+                     scale=alt.Scale(domain=[NOTHING, ORDERS], range=[RED, GREEN]))
+TIER = {1: "our direct supplier", 2: "supplies our direct suppliers", 3: "supplies our suppliers' suppliers"}
+SOURCES_ALL = ["Demo news", "Risk feed", "Your own text"]
+EXAMPLES = ["What if our main polymer granulate supplier cannot deliver for four weeks?",
+            "Which suppliers does PE100-110 depend on?",
+            "What if Rhine Crackers stops for 6 weeks?"]
+GLOSSARY = """
+- **Tier 1, 2, 3**: Tier 1 is our direct supplier. Tier 2 supplies our Tier 1 suppliers. Tier 3 is one step further up,
+  e.g. the cracker or refinery that makes the raw material.
+- **Confirmed / unconfirmed link** (solid / dashed line): confirmed = backed by a contract, a supplier declaration or a
+  public report. Unconfirmed = estimated from customs, shipping or trade-press data; it may not exist.
+- **Day 26**: 26 days after the news (the news is day 0).
+- **Stock runs out**: the first day a plant has no stock left of a material; from then on it cannot make all its pipe.
+- **Recommended orders**: buying the missing material from other suppliers, within their spare capacity.
+- **Approval tests**: PE100 and PP from a new supplier must pass our tests before we can use them; this adds days.
+- **Lost profit (margin)**: sales price minus cost, for the pipe we cannot make.
+- **Extra cost of the orders**: what the other suppliers charge above our usual price.
+- **Request for quote**: an e-mail asking a supplier for price and delivery date. Drafts only: nothing is sent.
+- **Data**: all companies and figures are synthetic, except the World Bank oil and gas prices and the weather forecast.
+"""
 
 
 def _local(path: str, payload: dict | None):
     if ROOT not in sys.path:
         sys.path.insert(0, ROOT)
     from backend import api
-    return {"/news": api.news, "/health": api.health,
-            "/feed": api.feed, "/analyze": lambda: api.analyze(**payload), "/chat": lambda: api.chat.answer(**payload)}[path]()
+    path, _, query = path.partition("?")
+    q = dict(parse_qsl(query))
+    return {"/news": api.news, "/health": api.health, "/feed": api.feed,
+            "/graph": lambda: api.graph_endpoint(q.get("disrupted", ""), q.get("materials") == "true"),
+            "/trace": lambda: api.trace_endpoint(q["product"]),
+            "/analyze": lambda: api.analyze(**payload), "/chat": lambda: api.chat.answer(**payload)}[path]()
 
 
 def call(path: str, payload: dict | None = None) -> tuple:
-    """(response JSON, api_online). Falls back to the in-process backend when the API is unreachable."""
+    """(response JSON, api_online). Falls back to the in-process backend when the API is unreachable or older."""
     try:
         r = requests.request("GET" if payload is None else "POST", API + path, json=payload, timeout=(1, 60))
         r.raise_for_status()
@@ -58,21 +85,61 @@ def feed() -> list[dict]:
         return []
 
 
+@st.cache_data(show_spinner=False)
+def network() -> dict:
+    """The whole network with material nodes: names for ids, and the product list."""
+    try:
+        return call("/graph?materials=true")[0]
+    except Exception:
+        return {"nodes": [], "edges": []}
+
+
+@st.cache_data(show_spinner="Tracing the supply chain…")
+def trace(product: str) -> dict:
+    return call(f"/trace?product={quote(product)}")[0]
+
+
 @st.cache_data(show_spinner="Analysing the supply chain…")
 def analyze(news_id: str | None, text: str | None, weeks: int, feed_id: str | None = None) -> tuple:
     return call("/analyze", {k: v for k, v in (("news_id", news_id), ("feed_id", feed_id), ("text", text), ("weeks", weeks)) if v})
+
+
+NODES = network()["nodes"]
+NAMES = {n["id"]: n["name"] for n in NODES}
+PRODUCTS = [n["id"] for n in NODES if n["type"] == "product"]
 
 
 def short(material: str) -> str:
     return material.removeprefix("M_")
 
 
+@st.cache_data(show_spinner=False)
+def raw_names() -> dict:
+    """Names of raw materials (ethylene, …), which have no node in the network graph: from the product traces."""
+    out = {}
+    for p in PRODUCTS:
+        try:
+            out |= {x["material"]: x["material_name"] for m in trace(p)["materials"] for x in m["links"]}
+        except Exception:  # an older API without /trace and no local fallback: the id is shown instead
+            pass
+    return out
+
+
+def mname(material: str) -> str:
+    """"M_PE100" -> "PE100 granulate"."""
+    return NAMES.get(material) or raw_names().get(material) or short(material)
+
+
+def and_list(items: list[str]) -> str:
+    return " and ".join([", ".join(items[:-1]), items[-1]] if len(items) > 1 else items)
+
+
 def first_day(days: dict) -> str:
-    return f"day {min(days.values())}" if days else "no shortage"
+    return f"day {min(days.values())}" if days else "never"
 
 
 def lbl(text: str, tone: str = "grey") -> str:
-    """Small status label. red = disrupted, amber = affected or inferred, green = OK, grey = neutral."""
+    """Small status label. red = supplier down, amber = hit or unconfirmed, green = OK, grey = neutral."""
     return f'<span class="lbl {tone}">{esc(text)}</span>'
 
 
@@ -87,11 +154,23 @@ def title(text: str, note: str = "") -> None:
     st.html(f'<div class="ttl">{esc(text)}</div>' + (f'<div class="note">{esc(note)}</div>' if note else ""))
 
 
+def intro(text: str) -> None:
+    st.html(f'<p class="intro">{esc(text)}</p>')
+
+
 def styled(chart):
     """Shared chart style: palette, light grid, muted axes."""
     return (chart.configure_axis(gridColor=BORDER, domainColor=BORDER, tickColor=BORDER, labelColor=MUTED,
                                  titleColor=MUTED, titleFontWeight="normal")
             .configure_legend(labelColor=TEXT).configure_view(strokeWidth=0))
+
+
+def kind_of(n: dict) -> str:
+    if n["type"] == "supplier":
+        return f"Tier {n['tier']} supplier"
+    if n["type"] == "material":
+        return "component" if n.get("category") == "component" else "material"
+    return {"plant": "our plant", "product": "our product"}.get(n["type"], n["type"])
 
 
 def dot(g: dict, disrupted: str, alts: dict[str, str], focus: bool = False) -> str:
@@ -111,15 +190,16 @@ def dot(g: dict, disrupted: str, alts: dict[str, str], focus: bool = False) -> s
     for n in nodes.values():
         cols.setdefault(f"t{n['tier']}" if n["type"] == "supplier" else n["type"], []).append(n["id"])
         color = RED if n["id"] == disrupted else AMBER if n["affected"] else GREEN if n["id"] in alts else GREY
-        kind = f"Tier {n['tier']}" if n["type"] == "supplier" else n["type"]
+        kind = kind_of(n)
         name = "<BR/>".join(map(esc, textwrap.wrap(n["name"], 12, break_long_words=False)))
         label = f'<{name}<BR/><FONT POINT-SIZE="11" COLOR="{MUTED}">{esc(kind)}</FONT>>'
+        tip = f"{n['name']} · {kind}".replace('"', "'")
         out.append(f'"{n["id"]}" [label={label}, color="{color}", fillcolor="{TINT[color]}", '
-                   f'fontcolor="{MUTED if color == GREY else TEXT}", tooltip="{n["id"]} · {kind}"];')
+                   f'fontcolor="{MUTED if color == GREY else TEXT}", tooltip="{tip}"];')
     for e in (e for e in g["edges"] if e["src"] in nodes and e["dst"] in nodes):
-        share = f" {e['share']:.0%}" if e["share"] is not None else ""  # in the hover text: labels would shrink the graph
+        share = f", {e['share']:.0%} of their supply" if e["share"] is not None else ""  # hover text: labels would shrink the graph
         evidence = str(e.get("evidence", "")).replace('"', "'")
-        tip = f"{'verified' if e['verified'] else 'inferred'} · {short(e['material'])}{share} · {evidence}"
+        tip = f"{'confirmed' if e['verified'] else 'unconfirmed (estimated)'} · {mname(e['material'])}{share} · {evidence}"
         out.append(f'"{e["src"]}" -> "{e["dst"]}" [style={"solid" if e["verified"] else "dashed"}, '
                    f'color="{AMBER if e["affected"] else GREY}", penwidth={1.6 if e["affected"] else 1}, '
                    f'tooltip="{tip}"];')
@@ -127,6 +207,16 @@ def dot(g: dict, disrupted: str, alts: dict[str, str], focus: bool = False) -> s
     out += ["{rank=same; " + " ".join(f'"{i}";' for i in ids) + "}" for ids in filled]
     out += [f'"{a[0]}" -> "{b[0]}" [style=invis];' for a, b in zip(filled, filled[1:])]  # keep column order
     return "\n".join(out + ["}"])
+
+
+def legend(alternative: bool = True) -> None:
+    boxes = [(RED, "supplier that is down"), (AMBER, "hit by the outage")]
+    boxes += [(GREEN, "can step in (alternative)")] if alternative else []
+    st.html('<div class="legend">' + "".join(f'<span><span class="dot" style="border-color:{c};background:{TINT[c]}">'
+                                            f"</span>{t}</span>" for c, t in boxes + [(GREY, "not affected")])
+            + '<span><span class="ln"></span>confirmed link</span>'
+              '<span><span class="ln dashed"></span>unconfirmed link (estimated)</span>'
+              "<span>Hover a box or a line for details.</span></div>")
 
 
 def table(data) -> pd.DataFrame | None:
@@ -138,9 +228,9 @@ def table(data) -> pd.DataFrame | None:
         return None
 
 
-def grid(head: list[str], rows: list[list], num: int) -> None:
-    """Small static table as HTML (wraps instead of cutting columns); columns from index `num` on are right-aligned."""
-    n = lambda i: ' class="n"' if i >= num else ""  # noqa: E731
+def grid(head: list[str], rows: list[list], num: int, wrap: int | None = None) -> None:
+    """Small static table as HTML; columns from index `num` on are right-aligned, column `wrap` may wrap its text."""
+    n = lambda i: f' class="{"n" if i >= num else ""}{" w" if i == wrap else ""}"'  # noqa: E731
     st.html('<table class="t"><tr>' + "".join(f"<th{n(i)}>{esc(h)}</th>" for i, h in enumerate(head)) + "</tr>"
             + "".join("<tr>" + "".join(f"<td{n(i)}>{esc(str(v))}</td>" for i, v in enumerate(r)) + "</tr>" for r in rows)
             + "</table>")
@@ -162,11 +252,10 @@ CSS = """<style>
 [data-testid="stSidebarHeader"]{height:2.25rem;margin-bottom:0}
 [data-testid="stApp"]{font-variant-numeric:tabular-nums}
 [class*="st-key-panel_"]{background:#fff}
-.topbar{display:flex;justify-content:space-between;align-items:baseline;gap:1rem;margin-right:2.5rem;
-  padding-bottom:.55rem;border-bottom:1px solid var(--border)}
+.st-key-topbar{margin-right:2.5rem;padding-bottom:.4rem;border-bottom:1px solid var(--border)}
 .mark{white-space:nowrap;font-weight:700;font-size:1.1rem;letter-spacing:-.01em}
 .meta,.note{color:var(--muted);font-size:.8rem}
-.meta{text-align:right}
+.intro{color:var(--muted);font-size:.88rem;margin:.1rem 0 .2rem}
 .ttl{font-weight:600;font-size:.95rem}
 .side{font-weight:600;font-size:.95rem;margin-bottom:-.25rem}
 .lbl{display:inline-block;font-size:.66rem;font-weight:600;letter-spacing:.05em;text-transform:uppercase;line-height:1.35;
@@ -176,6 +265,7 @@ CSS = """<style>
 .event.ok{border-left-color:var(--green)}
 .event .line{font-size:1.05rem;line-height:1.45}
 .event .sub{color:var(--muted);font-size:.85rem;margin-top:.15rem}
+.summary{font-size:1rem;line-height:1.5;margin:.55rem 0 .1rem}
 .tags{display:flex;flex-wrap:wrap;gap:.35rem;margin-top:.45rem}
 .tag{font-size:.72rem;color:var(--muted);background:#F7F7F5;border:1px solid var(--border);border-radius:3px;
   padding:0 .4rem;text-decoration:none}
@@ -197,6 +287,7 @@ table.t{width:100%;border-collapse:collapse;font-size:.85rem}
 table.t th{color:var(--muted);font-weight:500;text-align:left;vertical-align:bottom;padding:.3rem .45rem;
   border-bottom:1px solid var(--border)}
 table.t td{padding:.35rem .45rem;border-bottom:1px solid var(--border);white-space:nowrap}
+table.t td.w{white-space:normal}
 table.t tr:last-child td{border-bottom:0}
 table.t .n{text-align:right}
 .quote{font-size:.86rem;line-height:1.5;border-left:2px solid var(--border);padding-left:.7rem;margin:.3rem 0 .5rem}
@@ -209,15 +300,15 @@ items = news()
 by_id = {n["id"]: n for n in items}
 scan = feed()
 feed_by_id = {f["id"]: f for f in scan}
-SOURCES = ["News", "Risk feed", "Custom text"] if scan else ["News", "Custom text"]
-for k, v in (("news", DEMO_NEWS), ("chat", []), ("src", "News")):
+SOURCES = SOURCES_ALL if scan else [s for s in SOURCES_ALL if s != "Risk feed"]
+for k, v in (("news", DEMO_NEWS), ("chat", []), ("src", "Demo news")):
     st.session_state.setdefault(k, v)
 if st.session_state.src not in SOURCES:
-    st.session_state.src = "News"
+    st.session_state.src = "Demo news"
 
 
 def trigger_demo():
-    st.session_state.update(news=DEMO_NEWS, custom="", src="News", weeks=4)
+    st.session_state.update(news=DEMO_NEWS, custom="", src="Demo news", weeks=4)
 
 
 def item_weeks(i: str | None):
@@ -232,70 +323,84 @@ def follow_feed():
 
 
 with st.sidebar:
-    st.html('<div class="side">Event input</div>')
-    src = st.segmented_control("Source", SOURCES, key="src", required=True, width="stretch", on_change=follow_feed)
+    st.html('<div class="side">1. Pick a news event</div><div class="note">The system reads it, finds the supplier it '
+            "hits and simulates what that means for our plants.</div>")
+    src = st.segmented_control("Where from", SOURCES, key="src", required=True, width="stretch", on_change=follow_feed)
     nid = fid = None
     custom = ""
-    if src == "News":
-        nid = st.radio("News item", list(by_id), key="news",
+    if src == "Demo news":
+        nid = st.radio("Demo news item", list(by_id), key="news",
                        format_func=lambda i: f"{i} · {by_id[i]['headline'].split(';')[0]}")
     elif src == "Risk feed":
-        fid = st.selectbox("Feed item", list(feed_by_id), key="feed", on_change=follow_feed,
+        fid = st.selectbox("News scanned by the risk feed", list(feed_by_id), key="feed", on_change=follow_feed,
                            format_func=lambda i: f"{i} · {feed_by_id[i]['headline']}")
         f = feed_by_id[fid]
         st.html(f'<div class="note">{lbl("Supply risk", "red") if f["relevant"] else lbl("No risk")}'
                 f'{esc(f["date"])} · {esc(f.get("source") or "synthetic")}</div>')
     else:
-        custom = st.text_area("News text", key="custom", height=150, placeholder="Paste a news article or headline").strip()
+        custom = st.text_area("News text", key="custom", height=150,
+                              placeholder="Paste a news article or headline, e.g. 'Fire at Rhine Crackers, "
+                                          "output halted for six weeks'").strip()
     options = sorted({*WEEKS, *([item_weeks(fid)] if fid and item_weeks(fid) else [])})
     if st.session_state.get("weeks") not in options:
         st.session_state.weeks = 4
-    weeks = st.segmented_control("Outage duration (weeks)", options, key="weeks", required=True, width="stretch",
-                                 format_func=lambda w: f"{w:g}")
+    st.html('<div class="side">2. How long is the supplier down?</div>')
+    weeks = st.segmented_control("Weeks without deliveries", options, key="weeks", required=True, width="stretch",
+                                 format_func=lambda w: f"{w:g}",
+                                 help="The simulation assumes the supplier delivers nothing for this many weeks. "
+                                      "A risk-feed item sets the length its headline states.")
     st.space("small")
-    st.button("Reset to demo event", on_click=trigger_demo, width="stretch",
-              help="N1: Polyvest Petrochemicals, 4-week outage")
+    st.button("Back to the demo event", on_click=trigger_demo, width="stretch", key="reset",
+              help="N1: Polyvest Petrochemicals stops for 4 weeks")
 
 
 def topbar(status: str = "") -> None:
-    st.html('<div class="topbar"><span class="mark">TierN Risk</span><span class="meta">Synthetic demo data · '
-            f'e-mails are drafts, never sent{" · " + esc(status) if status else ""}</span></div>')
+    with st.container(horizontal=True, vertical_alignment="center", key="topbar"):
+        st.html('<span class="mark">TierN Risk</span> <span class="meta">&nbsp;supply-chain early warning</span>',
+                width="content")
+        with st.popover("How to read this page", icon=":material/help:"):
+            st.markdown(GLOSSARY)
+        st.html(f'<div class="meta">Synthetic demo data · e-mails are drafts, never sent'
+                f'{" · " + esc(status) if status else ""}</div>', width="stretch")
 
 
-if src == "Custom text" and not custom:
+if src == "Your own text" and not custom:
     topbar()
-    st.html('<p class="note">Paste a news text in the sidebar to analyse it.</p>')
+    intro("Paste a news text in the sidebar to analyse it.")
     st.stop()
 try:
     res, online = analyze(nid, custom or None, weeks, fid)
 except Exception as e:  # never a blank crash on stage: say what failed and keep the sidebar usable
     topbar()
-    st.error(f"Analysis failed for this input ({type(e).__name__}: {e}). Pick another item or reset to the demo event.")
+    st.error(f"Analysis failed for this input ({type(e).__name__}: {e}). Pick another item or go back to the demo event.")
     st.stop()
 ev = res["event"]
-method = ev.get("method") or ("keyword fallback" if "no LLM" in ev.get("rationale", "") else "LLM")
-graph_src = {"neo4j": "Neo4j graph", "csv": "CSV graph"}.get((res.get("graph") or {}).get("source"))
-status = " · ".join(x for x in ("API online" if online else "API offline, in-process backend",
-                                f"{method} extraction", graph_src) if x)
+llm = (ev.get("method") or ("keyword" if "no LLM" in ev.get("rationale", "") else "llm")).startswith("llm")
+graph_src = {"neo4j": "graph: Neo4j", "csv": "graph: CSV files"}.get((res.get("graph") or {}).get("source"))
+status = " · ".join(x for x in ("live API" if online else "offline mode",
+                                "read by AI" if llm else "read by keyword rules", graph_src) if x)
 topbar(status)
+NAMES |= {n["id"]: n["name"] for n in (res.get("graph") or {}).get("nodes", [])}
 
 if custom:
-    src_tag, src_head, src_body, url = "Custom text", custom, "", None
+    src_tag, src_head, src_body, url = "Your own text", custom, "", None
 elif fid:
     f = feed_by_id[fid]
-    src_tag, src_head, src_body, url = f"Feed {fid} · {f.get('source') or 'synthetic'} · {f['date']}", f["headline"], "", f.get("url")
+    src_tag, src_head, src_body, url = f"Risk feed {fid} · {f.get('source') or 'synthetic'} · {f['date']}", f["headline"], "", f.get("url")
 else:
     n = by_id[nid]
     src_tag, src_head, src_body, url = f"{nid} · {n['source']} · {n['date']}", n["headline"], n["body"], None
 tags = (f'<div class="tags"><span class="tag">{esc(src_tag)}</span>'
-        f'<span class="tag">Confidence {ev["confidence"]:.0%}</span>'
+        f'<span class="tag">Detection confidence {ev["confidence"]:.0%}</span>'
         + (f'<a class="tag" href="{esc(url)}" target="_blank">Open article</a>' if url else "") + "</div>")
 gist = src_head if len(src_head) <= 200 else src_head[:200].rsplit(" ", 1)[0] + "…"
 if ev["relevant"]:
     hit = next((n for n in res["graph"]["nodes"] if n["id"] == ev["company_id"]), {})
-    where = "".join(f" · {x}" for x in (f"Tier {hit['tier']}" if hit.get("tier") else "", ev.get("location") or "") if x)
-    st.html(f'<div class="event"><div class="line">{lbl("Disrupted", "red")}<b>{esc(ev["company_name"])}</b>{esc(where)}'
-            f' — outage {ev["weeks"]:g} weeks · {esc(", ".join(map(short, ev["materials"])))}</div>'
+    where = f" in {ev['location']}" if ev.get("location") else ""
+    tier = f" · Tier {hit['tier']} ({TIER.get(hit['tier'], 'supplier')})" if hit.get("tier") else ""
+    mats = and_list([mname(m) for m in ev["materials"]]) or "its materials"
+    st.html(f'<div class="event"><div class="line">{lbl("Supplier down", "red")}<b>{esc(ev["company_name"])}</b>'
+            f'{esc(where + tier)} — no {esc(mats)} for {ev["weeks"]:g} weeks</div>'
             f'<div class="sub">{esc(gist)}</div>{tags}</div>')
 else:
     st.html(f'<div class="event ok"><div class="line">{lbl("No alert", "green")}<b>No supply risk for our network</b></div>'
@@ -305,252 +410,353 @@ else:
 def evidence() -> None:
     c1, c2 = st.columns([1.15, 1], gap="medium")
     with c1.container(border=True, key="panel_source"):
-        title("Event extraction")
+        title("What the system read", "The news text, and how the supplier, materials and outage length were found in it")
         st.html(f'<div class="quote"><b>{esc(src_head)}</b>' + (f"<br>{esc(src_body)}" if src_body else "") + "</div>"
-                f'<div class="note">Confidence {ev["confidence"]:.0%} · {esc(status)}</div>'
+                f'<div class="note">Detection confidence {ev["confidence"]:.0%} · '
+                f'{"read by AI (LLM)" if llm else "read by keyword rules (no AI)"}</div>'
                 f'<div class="note">{esc(ev["rationale"])}</div>')
+    if not ev["relevant"]:
+        return
     with c1.container(border=True, key="panel_assumptions"):
-        title("Assumptions")
+        title("Assumptions", "What the simulation takes as given")
         st.html('<ul class="rows">' + "".join(
-            f'<li>{lbl("Inferred", "amber")}{esc(x.removeprefix("Inferred (unverified) link used: ").replace(" -> ", " → "))}</li>'
+            f'<li>{lbl("Unconfirmed link", "amber")}{esc(x.removeprefix("Inferred (unverified) link used: ").replace(" -> ", " → "))}</li>'
             if x.startswith("Inferred") else f"<li>{esc(x)}</li>" for x in res["assumptions"]) + "</ul>")
-    sens = res.get("sensitivity") if ev["relevant"] else None
+    sens = res.get("sensitivity")
     if sens:
         with c2.container(border=True, key="panel_sensitivity"):
-            title("Verified vs inferred links",
-                  "Lost margin without mitigation if the inferred links are real, and if only verified links exist")
+            title("How much rests on unconfirmed links",
+                  "Lost profit if we do nothing: once assuming the unconfirmed links are real, once with confirmed links only")
             if {"with_inferred_margin_eur", "verified_only_margin_eur"} <= sens.keys():
-                st.html(stats([("Incl. inferred links", f"€{sens['with_inferred_margin_eur']:,}", "as simulated"),
-                               ("Verified links only", f"€{sens['verified_only_margin_eur']:,}", "inferred links removed"),
-                               ("Depends on inferred links", f"€{sens.get('delta_margin_eur', 0):,}",
+                st.html(stats([("If unconfirmed links are real", f"€{sens['with_inferred_margin_eur']:,}", "as simulated"),
+                               ("Confirmed links only", f"€{sens['verified_only_margin_eur']:,}", "unconfirmed links removed"),
+                               ("Rests on unconfirmed links", f"€{sens.get('delta_margin_eur', 0):,}",
                                 f"{sens.get('delta_meters', 0):,} m of pipe")]))
-                names = {n["id"]: n["name"] for n in (res.get("graph") or {}).get("nodes", [])}
-                links = {}  # "S11->S02 M_PE100" -> {"Polyvest Petrochemicals → Baltic Compounds": ["PE100", ...]}
+                links = {}  # "S11->S02 M_PE100" -> {"Polyvest Petrochemicals → Baltic Compounds": ["PE100 granulate", ...]}
                 for x in sens.get("inferred_edges", []):
                     try:
                         pair, mat = x.split(" ", 1)
                         a_, b_ = pair.split("->")
-                        links.setdefault(f"{names.get(a_, a_)} → {names.get(b_, b_)}", []).append(short(mat))
+                        links.setdefault(f"{NAMES.get(a_, a_)} → {NAMES.get(b_, b_)}", []).append(mname(mat))
                     except ValueError:
                         links.setdefault(x, [])
                 if links:
                     st.html('<ul class="rows">' + "".join(
-                        f'<li>{lbl("Inferred", "amber")}{esc(k)}' + (f": {esc(', '.join(v))}" if v else "") + "</li>"
+                        f'<li>{lbl("Unconfirmed link", "amber")}{esc(k)}' + (f": {esc(', '.join(v))}" if v else "") + "</li>"
                         for k, v in links.items()) + "</ul>")
+                    st.html('<p class="note">Worth confirming with the supplier: if the link is real, the loss is higher.</p>')
             else:
                 st.json(sens, expanded=False)
 
 
 def signals() -> None:
+    intro("News, weather and prices we watch for early signs of trouble.")
     if scan:
         with st.container(border=True, key="panel_feed"):
             flagged = [f for f in scan if f["relevant"]]
-            modes = ", ".join(sorted({str(f.get("method", "")) for f in scan} - {""}))
-            title("Risk feed", f"{len(flagged)} of {len(scan)} items flagged as supply risks"
-                               + (f" ({modes} extraction)" if modes else "") + ". Analyse one under Source → Risk feed.")
-            df = pd.DataFrame(scan)
-            df["weeks"] = [f"{w:g}" if r and isinstance(w, (int, float)) else "" for w, r in zip(df["weeks"], df["relevant"])]
-            df = df.fillna("").assign(relevant=lambda d: d["relevant"].map({True: "Risk", False: "—"}))
-            df["material"] = df["material"].str.replace("M_", "").str.replace(",", ", ")
-            order = ("relevant", "id", "date", "source", "headline", "supplier_id", "material", "weeks", "confidence")
-            st.dataframe(df, hide_index=True, column_order=[c for c in order if c in df.columns], column_config={
-                "relevant": st.column_config.TextColumn("Status", width=60), "id": st.column_config.TextColumn("ID", width=45),
-                "date": st.column_config.TextColumn("Date", width=90), "source": "Source",
-                "headline": st.column_config.TextColumn("Headline", width=360),
-                "supplier_id": st.column_config.TextColumn("Supplier", width=70),
-                "material": st.column_config.TextColumn("Materials", width=90),
-                "weeks": st.column_config.TextColumn("Weeks", width=60),
-                "confidence": st.column_config.NumberColumn("Confidence", format="percent", width=85)})
+            title("Risk feed: news scanned automatically",
+                  f"{len(flagged)} of {len(scan)} news items name one of our suppliers with a supply risk. "
+                  "Open one in the sidebar: Where from → Risk feed.")
+            grid(["Risk?", "Date", "Headline", "Our supplier", "Materials", "Weeks", "Confidence"],
+                 [["Supply risk" if f["relevant"] else "No", f["date"], f["headline"],
+                   NAMES.get(f.get("supplier_id") or "", f.get("supplier_id") or ""),
+                   ", ".join(mname(m) for m in (f.get("material") or "").split(",") if m),
+                   f"{f['weeks']:g}" if f["relevant"] and isinstance(f.get("weeks"), (int, float)) else "",
+                   f"{f['confidence']:.0%}" if isinstance(f.get("confidence"), (int, float)) else ""] for f in scan],
+                 num=5, wrap=2)
     if not ev["relevant"]:
         return
     rows = lambda key: [x for x in res.get(key) or [] if isinstance(x, dict)]  # noqa: E731
-    c1, c2 = st.columns(2, gap="medium")
+    c1, c2, c3 = st.columns(3, gap="medium")
     with c1.container(border=True, key="panel_weather"):
-        title("Weather at affected sites", "7-day forecast for the affected suppliers and plants")
+        title("Weather at the affected sites", "7-day forecast for the suppliers and plants hit by the outage")
         weather = [w for w in rows("weather") if w.get("alert")]
         if weather:
             lines = []
             for w in weather:
                 alert = str(w["alert"]).removeprefix("ILLUSTRATIVE ")
-                tag = lbl("Illustrative") if w.get("source") == "illustrative" else lbl("Forecast")
+                tag = lbl("Example") if w.get("source") == "illustrative" else lbl("Forecast")
                 lines.append(f'<li>{tag}<b>{esc(w.get("name", w.get("supplier_id", "")))}</b>: '
                              f"{esc(alert[:1].upper() + alert[1:])}</li>")
             st.html('<ul class="rows">' + "".join(lines) + "</ul>")
         else:
-            st.html('<p class="note">No weather alert.</p>')
+            st.html('<p class="note">No weather warning.</p>')
     with c2.container(border=True, key="panel_prices"):
-        title("Material prices", "Illustrative synthetic price series, not market data")
-        names = {n["id"]: n["name"] for n in (res.get("graph") or {}).get("nodes", [])}
+        title("Polymer prices (example data)", "Illustrative synthetic series, not market data")
         lines = []
         for p in rows("prices"):
-            m = str(p.get("material", ""))
-            price = f"€{p['price_eur_t']:,.0f}/t" if isinstance(p.get("price_eur_t"), (int, float)) else ""
+            name = mname(str(p.get("material", "")))
+            price = f"€{p['price_eur_t']:,.0f} per tonne" if isinstance(p.get("price_eur_t"), (int, float)) else ""
             change = f"{p['change_pct']:+g}%" if isinstance(p.get("change_pct"), (int, float)) else ""
-            name = names.get(m, short(m))
             alert = str(p.get("alert") or "").removesuffix(" (illustrative)").removeprefix(f"{name} ")
-            lines.append(f'<li>{lbl("Alert", "amber") if alert else ""}<b>{esc(name)}</b> '
+            lines.append(f'<li>{lbl("Price jump", "amber") if alert else ""}<b>{esc(name)}</b>: '
                          + esc(" · ".join(x for x in (price, alert or change) if x)) + "</li>")
         st.html('<ul class="rows">' + "".join(lines) + "</ul>" if lines else '<p class="note">No price data.</p>')
+    with c3.container(border=True, key="panel_market"):
+        title("Oil and gas prices (World Bank, real data)",
+              "Monthly World Bank prices of what our polymers are made from. A rise makes our materials dearer.")
+        units = {"$/bbl": "per barrel", "$/mmbtu": "per MMBtu (energy unit)"}
+        lines = []
+        for m in rows("market"):
+            try:
+                month = datetime.strptime(str(m.get("month")), "%Y-%m").strftime("%b %Y")
+            except ValueError:
+                month = str(m.get("month", ""))
+            price = f"${m['price']:,.2f} {units.get(m.get('unit'), m.get('unit', ''))}" if isinstance(m.get("price"), (int, float)) else ""
+            moves = " · ".join(f"{c:+g}% in {n} months" for c, n in ((m.get("change_3m_pct"), 3), (m.get("change_12m_pct"), 12))
+                               if isinstance(c, (int, float)))
+            affects = [NAMES[x] for x in m.get("drives") or [] if x in NAMES]
+            why = f"Affects {and_list(affects)}" + (f": {m['why']}" if m.get("why") else "") if affects else m.get("why", "")
+            lines.append(f'<li>{lbl("Price jump", "amber") if m.get("alert") else ""}<b>{esc(str(m.get("commodity", "")))}</b>: '
+                         f'{esc(" · ".join(x for x in (price, month) if x))}<br>{esc(moves)}'
+                         f'<div class="note">{esc(why)}.</div></li>')
+        st.html('<ul class="rows">' + "".join(lines) + "</ul>" if lines
+                else '<p class="note">No World Bank series drives the affected materials.</p>')
+
+
+def trace_tab() -> None:
+    intro("Pick one of our products to see what it is made of and every supplier behind it, from our direct suppliers "
+          "(Tier 1) up to Tier 3.")
+    if not PRODUCTS:
+        st.html('<p class="note">Product data is not available.</p>')
+        return
+    lost = (res.get("sim_no_mitigation") or {}).get("affected_products") or []
+    default = next((p["product"] for p in lost if p["product"] in PRODUCTS), PRODUCTS[0])
+    pid = st.selectbox("Product", PRODUCTS, index=PRODUCTS.index(default), key=f"trace_{default}",
+                       format_func=lambda i: f"{i} · {NAMES.get(i, i)}")
+    t = trace(pid)
+    g = res.get("graph") or {}
+    hit_edges = {(e["src"], e["dst"], e["material"]) for e in g.get("edges", []) if e["affected"]}
+    hit_nodes = {n["id"] for n in g.get("nodes", []) if n["affected"]}
+    down = ev["company_id"] if ev["relevant"] else None
+    links = [x for m in t["materials"] for x in m["links"]]
+    tiers = {}
+    for x in links:
+        tiers.setdefault(x["tier"], set()).add(x["src_name"])
+    unconfirmed = {(x["src"], x["dst"], x["material"]) for x in links if not x["verified"]}
+    behind = and_list([f"{len(tiers[k])} Tier {k}" for k in sorted(tiers)])
+    line = (f"<b>{esc(t['name'])}</b> is made at {esc(t['plant_name'])} from {len(t['materials'])} materials. "
+            f"Behind it: {esc(behind)} suppliers"
+            + (f"; {len(unconfirmed)} supply links are unconfirmed." if unconfirmed else "."))
+    if down and any((x["src"], x["dst"], x["material"]) in hit_edges or x["src"] == down for x in links):
+        line += f'<br>{lbl("At risk now", "red")}It depends on {esc(ev["company_name"])}, which is down.'
+    elif down:
+        line += f'<br>{lbl("Not hit", "green")}The current event does not reach this product.'
+    st.html(f'<div class="summary">{line}</div>')
+    nodes = {t["plant"]: {"id": t["plant"], "name": t["plant_name"], "type": "plant", "tier": None,
+                          "affected": t["plant"] in hit_nodes},
+             t["product"]: {"id": t["product"], "name": t["name"], "type": "product", "tier": None, "affected": False}}
+    edges = {(t["plant"], t["product"]): {"src": t["plant"], "dst": t["product"], "material": t["materials"][0]["material"],
+                                          "share": None, "verified": True, "affected": False, "evidence": "bill of materials"}}
+    for m in t["materials"]:
+        nodes[m["material"]] = {"id": m["material"], "name": m["name"], "type": "material", "tier": None,
+                                "category": m["category"], "affected": False}
+        edges[(m["material"], t["product"])] = {"src": m["material"], "dst": t["product"], "material": m["material"],
+                                                "share": None, "verified": True, "affected": False, "evidence": "bill of materials"}
+        for x in m["links"]:
+            nodes[x["src"]] = {"id": x["src"], "name": x["src_name"], "type": "supplier", "tier": x["tier"],
+                               "affected": x["src"] in hit_nodes}
+            edges[(x["src"], x["dst"], x["material"])] = {
+                "src": x["src"], "dst": x["dst"], "material": x["material"], "share": x["share"], "verified": x["verified"],
+                "affected": (x["src"], x["dst"], x["material"]) in hit_edges, "evidence": x["evidence"]}
+    with st.container(border=True, key="panel_trace_graph"):
+        title("Supply chain of this product", "Read from left to right: Tier 3 → Tier 2 → Tier 1 → our plant → "
+                                              "materials → the product")
+        st.graphviz_chart(dot({"nodes": list(nodes.values()), "edges": list(edges.values())}, down or "", {}),
+                          width="stretch", height=420)
+        legend(alternative=False)
+    with st.container(border=True, key="panel_trace_list"):
+        title("Every supply link, material by material",
+              "Indented rows supply the row above. Share = part of what the buyer gets of that material from this supplier.")
+        for m in t["materials"]:
+            st.html(f'<div class="ttl" style="margin-top:.4rem">{esc(m["name"])} '
+                    f'<span class="note">{esc(m["category"])} · {m["kg_per_m"]:g} kg per metre of pipe</span></div>')
+            grid(["Supplier", "Tier", "Delivers to", "Share", "Link", "Source"],
+                 [["   " * (x["depth"] - 1) + ("↳ " if x["depth"] > 1 else "") + x["src_name"]
+                   + (" (down now)" if x["src"] == down else ""),
+                   f"Tier {x['tier']}", x["dst_name"] + (f" ({x['material_name']})" if x["material"] != m["material"] else ""),
+                   f"{x['share']:.0%}",
+                   "confirmed" if x["verified"] else "unconfirmed", x["evidence"]] for x in m["links"]], num=99)
 
 
 def ask() -> None:
-    st.html('<p class="note">Answers come only from the graph, the simulation and the data files, with the evidence '
-            'listed. Questions outside the data are answered with "unknown".</p>')
+    intro("Ask in plain English about a supplier, a material or a product. Answers use only our data and the "
+          "simulation, and say where each figure comes from. Anything outside the data is answered with \"unknown\".")
+    with st.container(horizontal=True):
+        clicked = [q for i, q in enumerate(EXAMPLES) if st.button(q, key=f"example{i}", width="content")]
     for role, text, evid in st.session_state.chat:
         with st.chat_message(role, avatar=":material/person:" if role == "user" else ":material/analytics:"):
             st.write(text)
             if evid:
-                st.caption("Evidence: " + "; ".join(evid))
-    if q := st.chat_input("e.g. What if our main polymer granulate supplier cannot deliver for four weeks?"):
+                st.caption("Where the figures come from: " + "; ".join(evid))
+    q = st.chat_input("Ask about a supplier, material or product…") or (clicked[0] if clicked else None)
+    if q:
         ans = call("/chat", {"question": q})[0]
         st.session_state.chat += [("user", q, []), ("assistant", ans["answer"], ans.get("evidence", []))]
         st.rerun()
 
 
 if not ev["relevant"]:
-    t_ev, t_sig, t_ask = st.tabs(["Evidence & assumptions", "Signals", "Ask"])
+    t_ev, t_sig, t_tr, t_ask = st.tabs(["Why no alert", "Risk monitoring", "Trace a product", "Ask a question"])
     with t_ev:
         evidence()
     with t_sig:
         signals()
+    with t_tr:
+        trace_tab()
     with t_ask:
         ask()
     st.stop()
 
 a, b = res["sim_no_mitigation"], res["sim_mitigated"]
 alts = res["alternatives"]
-node_names = {n["id"]: n["name"] for n in res["graph"]["nodes"]}
 
 
 def pair_label(key: str) -> str:
-    """"P_HAM/M_PE100" -> "Werk Hamm · PE100" (names from the graph, no new figures)."""
+    """"P_HAM/M_PE100" -> "Werk Hamm · PE100 granulate" (names from the graph, no new figures)."""
     plant, mat = key.split("/", 1)
-    return f"{node_names.get(plant, plant)} · {short(mat)}"
+    return f"{NAMES.get(plant, plant)} · {mname(mat)}"
 
 
-st.html(f'<div class="note" style="margin-top:.2rem">Impact of a {weeks:g}-week outage without mitigation</div>' + stats([
-    ("First shortage", first_day(a["first_shortage_day"]), f"with mitigation: {first_day(b['first_shortage_day'])}"),
-    ("Lost output", f"{a['total_lost_meters']:,} m", f"with mitigation: {b['total_lost_meters']:,} m of pipe"),
-    ("Lost margin", f"€{a['total_lost_margin_eur']:,}", f"with mitigation: €{b['total_lost_margin_eur']:,}"),
-    ("Extra mitigation cost", f"€{b['mitigation_extra_cost_eur']:,}", "spot-buying premium")]))
+# the story in one or two sentences, every figure straight from the two simulations
+if a["first_shortage_day"]:
+    k, d = min(a["first_shortage_day"].items(), key=lambda x: x[1])
+    plant, mat = k.split("/", 1)
+    story = (f"If we do nothing, <b>{esc(NAMES.get(plant, plant))} runs out of {esc(mname(mat))} on day {d}</b> after the "
+             f"news and we can't make <b>{a['total_lost_meters']:,} m of pipe</b> (€{a['total_lost_margin_eur']:,} lost profit).")
+else:
+    story = "If we do nothing, our stock covers the outage: <b>no production is lost</b>."
+if a["total_lost_margin_eur"] and b["mitigation_extra_cost_eur"]:
+    story += (f" The recommended orders cut the lost profit to <b>€{b['total_lost_margin_eur']:,}</b>, "
+              f"for €{b['mitigation_extra_cost_eur']:,} extra cost.")
+st.html(f'<div class="summary"><b>Impact of a {weeks:g}-week outage.</b> {story}</div>' + stats([
+    ("Stock runs out on", first_day(a["first_shortage_day"]), f"with recommended orders: {first_day(b['first_shortage_day'])}"),
+    ("Pipe we can't make", f"{a['total_lost_meters']:,} m", f"with recommended orders: {b['total_lost_meters']:,} m"),
+    ("Lost profit (margin)", f"€{a['total_lost_margin_eur']:,}", f"with recommended orders: €{b['total_lost_margin_eur']:,}"),
+    ("Extra cost of the orders", f"€{b['mitigation_extra_cost_eur']:,}", "paid above our usual price")]))
 
 g_col, r_col = st.columns([2.2, 1], gap="medium")
 with g_col.container(border=True, key="panel_graph"):
     with st.container(horizontal=True, vertical_alignment="center"):
-        st.html('<div class="ttl">Supply chain</div>', width="content")
+        st.html('<div class="ttl">Who is hit</div>', width="content")
         st.space("stretch")
-        focus = st.toggle("Affected chain only", value=True, help="Hide suppliers and materials the event does not reach")
-        view = st.segmented_control("View", ["Graph", "Map"], default="Graph", required=True, label_visibility="collapsed")
+        focus = st.toggle("Only what is affected", value=True, help="Hide suppliers and products the event does not reach")
+        view = st.segmented_control("View", ["Diagram", "Map"], default="Diagram", required=True,
+                                    label_visibility="collapsed")
     if view == "Map":
         pts = pd.DataFrame([x for x in res["graph"]["nodes"] if x.get("lat") is not None])
         pts["color"] = [RED if i == ev["company_id"] else AMBER if f else "#9CA3AF" for i, f in zip(pts["id"], pts["affected"])]
         st.map(pts, latitude="lat", longitude="lon", color="color", size=25000, height=420)
     else:
+        st.html('<div class="note">Read from left to right: Tier 3 → Tier 2 → Tier 1 suppliers → our plants → '
+                "materials → our products</div>")
         st.graphviz_chart(dot(res["graph"], ev["company_id"], {x["supplier_id"]: x["name"] for x in alts}, focus),
                           width="stretch", height=520)  # fixed height: scales down to fit, never grows past the fold
-    st.html('<div class="legend">' + "".join(f'<span><span class="dot" style="border-color:{c};background:{TINT[c]}">'
-                                            f"</span>{t}</span>" for c, t in ((RED, "disrupted"), (AMBER, "affected"),
-                                                                              (GREEN, "alternative"), (GREY, "unaffected")))
-            + '<span><span class="ln"></span>verified</span><span><span class="ln dashed"></span>inferred</span>'
-              "<span>hover a link for its evidence</span></div>")
+    legend()
 
 with r_col.container(border=True, key="panel_action"):
-    # the API's recommendation text, one clause per line (split only at "; " and ". ", words and figures unchanged)
-    steps = [x.rstrip(";") for x in re.split(r"(?<=[.;])\s+", res.get("recommendation") or "") if x.strip()]
+    # the API's recommendation, one clause per line (split only at "; " and ". "; supplier ids dropped, figures unchanged)
+    steps = [re.sub(r" \(S\d+\)", "", x.rstrip(";")).replace("lost margin", "lost profit")
+             for x in re.split(r"(?<=[.;])\s+", res.get("recommendation") or "") if x.strip()]
     rfq = [{x["supplier_id"]: x["name"] for x in alts}.get(m["supplier_id"], m["supplier_id"]) for m in res["emails"]]
-    st.html('<div class="ttl">Recommended action</div>'
+    st.html('<div class="ttl">What to do now</div>'
             + ('<ul class="rows rec">' + "".join(f"<li>{esc(x[:1].upper() + x[1:])}</li>" for x in steps) + "</ul>"
                if steps else '<p class="note">No recommendation for this scenario.</p>')
-            + (f'<p class="note">RFQ drafts for {esc(", ".join(rfq))}: see Alternatives &amp; RFQ.</p>' if rfq else ""))
+            + (f'<p class="note">E-mails asking {esc(and_list(rfq))} for a quote are drafted in the tab '
+               "\"Alternatives &amp; e-mails\". Nothing is ordered or sent automatically.</p>" if rfq else ""))
 
-t_imp, t_alt, t_ev, t_sig, t_ask = st.tabs(["Impact", "Alternatives & RFQ", "Evidence & assumptions", "Signals", "Ask"])
+t_imp, t_alt, t_tr, t_sig, t_ev, t_ask = st.tabs(["Impact", "Alternatives & e-mails", "Trace a product", "Risk monitoring",
+                                                   "Sources & assumptions", "Ask a question"])
 with t_imp:
+    intro("How long our stock lasts, what a longer outage would cost, and which products we can't make.")
     c1, c2 = st.columns(2, gap="medium")
     if a.get("stock_t_by_day"):
         with c1.container(border=True, key="panel_runway"):
-            title("Stock runway", "Stock in tonnes per day, without and with mitigation")
+            title("How long our stock lasts", "Tonnes in stock, day by day after the news. At 0 the plant cannot make "
+                                              "all its pipe.")
             pair = st.selectbox("Plant and material", list(a["stock_t_by_day"]), format_func=pair_label)
             runway = pd.DataFrame([{"day": d, "stock_t": v, "scenario": s}
-                                   for s, sim in (("No mitigation", a), ("Mitigated", b))
+                                   for s, sim in ((NOTHING, a), (ORDERS, b))
                                    for d, v in enumerate(sim.get("stock_t_by_day", {}).get(pair, []))])
             chart = alt.Chart(runway).mark_line(strokeWidth=2).encode(
-                x=alt.X("day:Q", title="Day"), y=alt.Y("stock_t:Q", title="Stock (t)"), color=SCENARIO,
-                tooltip=["scenario", "day", alt.Tooltip("stock_t:Q", title="Stock (t)")])
+                x=alt.X("day:Q", title="Days after the news"), y=alt.Y("stock_t:Q", title="Stock (tonnes)"), color=SCENARIO,
+                tooltip=["scenario", alt.Tooltip("day:Q", title="Day"), alt.Tooltip("stock_t:Q", title="Stock (t)")])
             best = next((x for x in alts if x["material"] == pair.split("/")[-1] and not x["upstream_risk"]), None)
             if best:
                 chart += alt.Chart(pd.DataFrame([{"day": best["ready_in_days"]}])).mark_rule(
                     strokeDash=[4, 4], color=GREEN).encode(x="day:Q", tooltip=[alt.Tooltip("day:Q", title=f"{best['name']} ready")])
             st.altair_chart(styled(chart.properties(height=250)), width="stretch")
             if best:
-                st.html(f'<p class="note">Dashed line: {esc(best["name"])} ready on day {best["ready_in_days"]}.</p>')
-    with c1.container(border=True, key="panel_coverage"):
-        title("Stock coverage", "Days of full consumption covered by stock, and the first shortage day")
-        day = lambda d: f"day {d}" if d is not None else "—"  # noqa: E731
-        grid(["Plant · material", "Cover (days)", "Shortage", "With mitigation"],
-             [[pair_label(k), f"{v:g}", day(a["first_shortage_day"].get(k)), day(b["first_shortage_day"].get(k))]
-              for k, v in a["inventory_coverage_days"].items()], num=1)
+                st.html(f'<p class="note">Dashed line: {esc(best["name"])} can deliver from day {best["ready_in_days"]}.</p>')
+    with c2.container(border=True, key="panel_coverage"):
+        title("Stock at the start", "Stock lasts = days a plant could run on its stock alone, if nothing arrived. "
+                                    "Runs out = first day without stock if we do nothing, and with the recommended orders.")
+        day = lambda d: f"day {d}" if d is not None else "never"  # noqa: E731
+        grid(["Plant · material", "Stock lasts", "Runs out", "With orders"],
+             [[pair_label(k), f"{v:g} days", day(a["first_shortage_day"].get(k)), day(b["first_shortage_day"].get(k))]
+              for k, v in a["inventory_coverage_days"].items()], num=1, wrap=0)
     if res.get("scenario_table"):
-        with c2.container(border=True, key="panel_outage"):
-            title("Outage length", "Lost margin and output for 2, 4 and 8 weeks, without and with mitigation")
+        with st.container(border=True, key="panel_outage"):
+            title("If the outage lasts longer", "Lost profit for 2, 4 and 8 weeks, if we do nothing and with the "
+                                                "recommended orders")
             df = table(res["scenario_table"])
             if df is not None and {"weeks", "mitigation", "total_lost_meters", "total_lost_margin_eur"} <= set(df.columns):
                 df["outage"] = df["weeks"].map(lambda w: f"{w:g} weeks")
-                df["scenario"] = df["mitigation"].map({False: "No mitigation", True: "Mitigated"})
-                st.altair_chart(styled(alt.Chart(df).mark_bar().encode(
+                df["scenario"] = df["mitigation"].map({False: NOTHING, True: ORDERS})
+                o1, o2 = st.columns([1, 1.2], gap="medium")
+                o1.altair_chart(styled(alt.Chart(df).mark_bar().encode(
                     x=alt.X("outage:N", title=None, sort=None, axis=alt.Axis(labelAngle=0)), xOffset="scenario:N",
-                    y=alt.Y("total_lost_margin_eur:Q", title="Lost margin",
+                    y=alt.Y("total_lost_margin_eur:Q", title="Lost profit",
                             axis=alt.Axis(labelExpr="'€' + format(datum.value, '~s')")), color=SCENARIO,
-                    tooltip=["outage", "scenario", alt.Tooltip("total_lost_meters:Q", title="Lost output (m)", format=","),
-                             alt.Tooltip("total_lost_margin_eur:Q", title="Lost margin (€)", format=",")])
+                    tooltip=["outage", "scenario", alt.Tooltip("total_lost_meters:Q", title="Pipe we can't make (m)", format=","),
+                             alt.Tooltip("total_lost_margin_eur:Q", title="Lost profit (€)", format=",")])
                     .properties(height=230)), width="stretch")
-                fig = lambda v: f"{v:,}" if isinstance(v, (int, float)) else "—"  # noqa: E731
-                grid(["Outage (weeks)", "Scenario", "Lost output (m)", "Lost margin (€)", "Extra cost (€)"],
-                     [[f"{r['weeks']:g}", "Mitigated" if r["mitigation"] else "No mitigation", fig(r["total_lost_meters"]),
-                       fig(r["total_lost_margin_eur"]), fig(r.get("mitigation_extra_cost_eur"))]
-                      for r in res["scenario_table"]], num=2)
+                eur = lambda v: f"€{v:,}" if isinstance(v, (int, float)) else "—"  # noqa: E731
+                with o2:
+                    grid(["Outage", "Plan", "Pipe lost", "Lost profit", "Extra cost"],
+                         [[f"{r['weeks']:g} weeks", ORDERS if r["mitigation"] else NOTHING, f"{r['total_lost_meters']:,} m",
+                           eur(r["total_lost_margin_eur"]), eur(r.get("mitigation_extra_cost_eur"))]
+                          for r in res["scenario_table"]], num=2)
             else:
                 show(res["scenario_table"])
     with st.container(border=True, key="panel_products"):
-        title("Lost output per product", "Metres of pipe, without and with mitigation")
-        prows = [dict(p, scenario=s) for s, sim in (("No mitigation", a), ("Mitigated", b)) for p in sim["affected_products"]]
+        title("Products we can't make", "Metres of pipe lost per product. Hover a bar for the product name and lost profit.")
+        prows = [dict(p, scenario=s, name=NAMES.get(p["product"], p["product"]), plant_name=NAMES.get(p["plant"], p["plant"]))
+                 for s, sim in ((NOTHING, a), (ORDERS, b)) for p in sim["affected_products"]]
         if prows:
             st.altair_chart(styled(alt.Chart(pd.DataFrame(prows)).mark_bar().encode(
                 x=alt.X("product:N", title=None, sort=None, axis=alt.Axis(labelAngle=0)), xOffset="scenario:N",
-                y=alt.Y("lost_meters:Q", title="Lost output (m)", axis=alt.Axis(format="~s")), color=SCENARIO,
-                tooltip=["product", "plant", "scenario", alt.Tooltip("lost_meters:Q", title="Lost output (m)", format=","),
-                         alt.Tooltip("lost_margin_eur:Q", title="Lost margin (€)", format=","),
-                         alt.Tooltip("lost_revenue_eur:Q", title="Lost revenue (€)", format=",")])
+                y=alt.Y("lost_meters:Q", title="Pipe we can't make (m)", axis=alt.Axis(format="~s")), color=SCENARIO,
+                tooltip=[alt.Tooltip("name:N", title="Product"), alt.Tooltip("plant_name:N", title="Plant"), "scenario",
+                         alt.Tooltip("lost_meters:Q", title="Pipe we can't make (m)", format=","),
+                         alt.Tooltip("lost_margin_eur:Q", title="Lost profit (€)", format=","),
+                         alt.Tooltip("lost_revenue_eur:Q", title="Lost sales (€)", format=",")])
                 .properties(height=220)), width="stretch")
         else:
             st.html('<p class="note">No product loses output in this scenario.</p>')
 
 with t_alt:
+    intro("Who can replace the missing material, how soon and at what price, with a request-for-quote e-mail to each.")
     with st.container(border=True, key="panel_alternatives"):
-        title("Alternative suppliers", "Sorted by ready day, then price. Ready day = lead time plus any qualification.")
+        title("Suppliers who can step in", "Sorted by how soon they can deliver, then by price. Can deliver from = "
+                                           "delivery time plus any approval tests for a new supplier.")
         if alts:
-            df = pd.DataFrame(alts).assign(
-                material=lambda d: d["material"].map(short),
-                needs_qualification=lambda d: d["needs_qualification"].map({True: "required", False: "—"}),
-                upstream_risk=lambda d: d["upstream_risk"].map({True: "exposed", False: "—"}))
-            cols = ["rank", "name", "material", "ready_in_days", "needs_qualification", "spare_t_per_month",
-                    "price_eur_t", "price_premium_pct", "upstream_risk"]
-            st.dataframe(df[[c for c in cols if c in df.columns]], hide_index=True, column_config={
-                "rank": st.column_config.NumberColumn("#", width="small"), "name": "Supplier", "material": "Material",
-                "ready_in_days": st.column_config.NumberColumn("Ready", format="day %d"),
-                "needs_qualification": "Qualification",
-                "spare_t_per_month": st.column_config.NumberColumn("Spare (t/month)", format="localized"),
-                "price_eur_t": st.column_config.NumberColumn("Price (€/t)", format="localized"),
-                "price_premium_pct": st.column_config.NumberColumn("Premium", format="%.0f%%"),
-                "upstream_risk": "Upstream risk"})
-            st.html('<p class="note">Upstream risk "exposed": the alternative itself depends on the disrupted supplier.</p>')
+            grid(["#", "Supplier", "Material", "Approval tests", "Also hit?", "Can deliver from", "Spare capacity (t/month)",
+                  "Price (€/t)"],
+                 [[x["rank"], x["name"], mname(x["material"]), "needed" if x["needs_qualification"] else "not needed",
+                   "yes" if x["upstream_risk"] else "no", f"day {x['ready_in_days']}", f"{x['spare_t_per_month']:,.0f}",
+                   f"€{x['price_eur_t']:,.0f}"] for x in alts], num=5)
+            st.html('<p class="note">Also hit = this supplier itself buys from the supplier that is down, so it may not '
+                    "be able to deliver.</p>")
         else:
             st.html('<p class="note">No alternative supplier in the data for these materials.</p>')
     if res["emails"]:
         with st.container(border=True, key="panel_rfq"):
-            title("RFQ drafts", "Drafts only: review, edit and send them yourself. Nothing is sent from here.")
+            title("Request-for-quote e-mails (drafts)", "One draft per supplier, asking for price and delivery date. "
+                                                        "Edit, copy and send it yourself: nothing is sent from here.")
             names = {x["supplier_id"]: x["name"] for x in alts}
             labels = [f"{names.get(m['supplier_id'], m['supplier_id'])} · "
-                      f"{', '.join(map(short, m.get('materials') or [m['material']]))}" for m in res["emails"]]
+                      f"{', '.join(map(mname, m.get('materials') or [m['material']]))}" for m in res["emails"]]
             i = st.segmented_control("Supplier", list(range(len(labels))), format_func=labels.__getitem__, default=0,
                                      required=True, key=f"rfq{hash(tuple(labels))}", label_visibility="collapsed")
             m = res["emails"][i]  # widgets keyed by content: a new scenario replaces the draft instead of keeping stale text
@@ -559,9 +765,11 @@ with t_alt:
             with st.popover("Copy", icon=":material/content_copy:"):
                 st.code(f"Subject: {subject}\n\n{mail}", language=None, wrap_lines=True)
 
-with t_ev:
-    evidence()
+with t_tr:
+    trace_tab()
 with t_sig:
     signals()
+with t_ev:
+    evidence()
 with t_ask:
     ask()
