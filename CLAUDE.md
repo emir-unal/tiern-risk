@@ -119,8 +119,7 @@ share, verified, evidence, depth}]}]}`: every supplier chain behind each materia
 
 `POST /chat {"question": str}` → `{"answer": str, "evidence": [str]}` = `chat.answer(question:str)` (A). Answer only from graph/sim/CSV
 results; anything else → say "unknown". `evidence` = where each figure came from, e.g. `["sim.simulate('S11', 4, mitigate=False)",
-"PE100-110 @ P_HAM: 88,625 m lost"]`. A question naming a product and no supplier ("Which suppliers does PE100-110
-depend on?") is answered from `graph.trace` (extra field `product`, else `scenario`). Never raises: on LLM error/timeout return a grounded template answer.
+"PE100-110 @ P_HAM: 88,625 m lost"]`. Never raises: on LLM error/timeout return a grounded template answer.
 
 ## Rules
 - Python 3.11+, no extra frameworks beyond requirements.txt. Secrets only via env (`.env`, never commit): `OPENAI_API_KEY`, `NEO4J_URI`, `NEO4J_USER`, `NEO4J_PASSWORD`.
