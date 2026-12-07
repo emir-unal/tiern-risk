@@ -65,21 +65,26 @@ def first_day(days: dict) -> str:
     return f"day {min(days.values())}" if days else "none"
 
 
-def dot(g: dict, disrupted: str, alts: dict[str, str]) -> str:
-    """Graphviz DOT, left to right: Tier-3 → Tier-2 → Tier-1 → plants → materials → products."""
+def dot(g: dict, disrupted: str, alts: dict[str, str], focus: bool = False) -> str:
+    """Graphviz DOT, left to right: Tier-3 → Tier-2 → Tier-1 → plants → materials → products.
+    focus: only the disrupted supplier, its direct inputs, everything it reaches and the alternatives."""
     nodes = {n["id"]: n for n in g["nodes"]}
     for sid, name in alts.items():  # alternatives that do not supply us yet still get a node
         nodes.setdefault(sid, {"id": sid, "name": name, "type": "supplier", "tier": 1, "affected": False})
+    if focus:
+        keep = {i for i, n in nodes.items() if n["affected"] or i == disrupted or i in alts}
+        keep |= {e["src"] for e in g["edges"] if e["dst"] == disrupted}
+        nodes = {i: n for i, n in nodes.items() if i in keep}
     cols = {"t3": [], "t2": [], "t1": [], "plant": [], "material": [], "product": []}
-    out = ['digraph { rankdir=LR; bgcolor="transparent"; newrank=true; nodesep=0.15; ranksep=1.1;',
-           'node [shape=box, style="rounded,filled", fontname="Inter,Helvetica", fontsize=10, fontcolor="white", penwidth=0];',
-           'edge [fontname="Inter,Helvetica", fontsize=8, fontcolor="#64748b", arrowsize=0.6];']
+    out = ['digraph { rankdir=LR; bgcolor="transparent"; newrank=true; nodesep=0.3; ranksep=0.7;',
+           'node [shape=box, style="rounded,filled", fontname="Inter,Helvetica", fontsize=12, fontcolor="white", penwidth=0];',
+           'edge [fontname="Inter,Helvetica", fontsize=9, fontcolor="#64748b", arrowsize=0.6];']
     for n in nodes.values():
         cols.setdefault(f"t{n['tier']}" if n["type"] == "supplier" else n["type"], []).append(n["id"])
         color = RED if n["id"] == disrupted else AMBER if n["affected"] else GREEN if n["id"] in alts else GREY
         kind = f"Tier {n['tier']}" if n["type"] == "supplier" else n["type"]
         out.append(f'"{n["id"]}" [label="{n["name"]}\\n{kind}", fillcolor="{color}", tooltip="{n["id"]} · {kind}"];')
-    for e in g["edges"]:
+    for e in (e for e in g["edges"] if e["src"] in nodes and e["dst"] in nodes):
         share = f" {e['share']:.0%}" if e["share"] is not None else ""
         label = "" if e["src"] == e["material"] else short(e["material"]) + share  # material→product: node already names it
         status = "verified" if e["verified"] else "INFERRED"
@@ -167,12 +172,12 @@ with st.sidebar:
         st.badge("Graph: Neo4j (Cypher)" if neo else "Graph: CSV fallback", color="violet" if neo else "gray")
     if ev["relevant"]:
         st.subheader("External signals")
-        weather = [w for w in res.get("weather") or [] if w.get("alert")]
-        prices = [p for p in res.get("prices") or [] if p.get("alert")]
+        alerts = lambda key: [x for x in res.get(key) or [] if isinstance(x, dict) and x.get("alert")]  # noqa: E731
+        weather, prices = alerts("weather"), alerts("prices")
         for w in weather:
             st.warning(f"**{w.get('name', w.get('supplier_id', ''))}:** {w['alert']}", icon="⛈️")
         for p in prices:
-            st.warning(p["alert"], icon="📈")
+            st.warning(str(p["alert"]), icon="📈")
         if not weather:
             st.caption("No weather alert for the affected suppliers (7-day forecast).")
         if not prices:
@@ -213,12 +218,17 @@ if not ev["relevant"]:
 else:
     a, b = res["sim_no_mitigation"], res["sim_mitigated"]
     alts = res["alternatives"]
-    c = st.columns([4, 2.5, 1.2, 1.2])
-    c[0].metric(f"🚨 Disrupted supplier · {ev['company_id']}", ev["company_name"], border=True)
-    c[1].metric("Materials", ", ".join(map(short, ev["materials"])), border=True)
-    c[2].metric("Duration", f"{ev['weeks']:g} wk", border=True)
-    c[3].metric("Confidence", f"{ev['confidence']:.0%}", border=True)
-    st.caption(f"{ev['rationale']} · scenario shown: **{weeks} weeks**")
+    node_names = {n["id"]: n["name"] for n in res["graph"]["nodes"]}
+
+    def pair_label(key: str) -> str:
+        """"P_HAM/M_PE100" -> "Werk Hamm · PE100" (names from the graph, no new figures)."""
+        plant, mat = key.split("/", 1)
+        return f"{node_names.get(plant, plant)} · {short(mat)}"
+    with st.container(border=True):  # text, not metric cards: long names wrap instead of being cut off
+        st.markdown(f"#### 🚨 Disrupted supplier: {ev['company_name']} ({ev['company_id']})\n"
+                    f"Materials **{', '.join(map(short, ev['materials']))}** · outage **{ev['weeks']:g} weeks** · "
+                    f"extraction confidence **{ev['confidence']:.0%}** · scenario shown: **{weeks} weeks**")
+        st.caption(ev["rationale"])
 
     k = st.columns(4)
     k[0].metric("First shortage", first_day(a["first_shortage_day"]),
@@ -233,7 +243,8 @@ else:
     section("graph")
     g_tab, m_tab = st.tabs(["Dependency graph", "Map"])
     with g_tab:
-        st.graphviz_chart(dot(res["graph"], ev["company_id"], {x["supplier_id"]: x["name"] for x in alts}),
+        focus = st.toggle("Affected chain only", value=True, help="Hide suppliers and materials the event does not reach")
+        st.graphviz_chart(dot(res["graph"], ev["company_id"], {x["supplier_id"]: x["name"] for x in alts}, focus),
                           width="stretch")
         st.caption("🟥 disrupted · 🟧 affected · 🟩 alternative · ⬜ unaffected · solid = verified, "
                    "dashed = inferred link · hover for evidence")
@@ -254,7 +265,7 @@ else:
                 width="stretch")
     if a.get("stock_t_by_day"):
         with right.container(border=True):
-            pair = st.selectbox("**Stock runway**", list(a["stock_t_by_day"]))
+            pair = st.selectbox("**Stock runway**", list(a["stock_t_by_day"]), format_func=pair_label)
             runway = pd.DataFrame([{"day": d, "stock_t": v, "scenario": s}
                                    for s, sim in (("No mitigation", a), ("Mitigated", b))
                                    for d, v in enumerate(sim.get("stock_t_by_day", {}).get(pair, []))])
@@ -269,20 +280,27 @@ else:
         with left.container(border=True):
             st.markdown("**2 / 4 / 8 week comparison**")
             df = table(res["scenario_table"])
-            if df is not None and {"weeks", "total_lost_margin_eur"} <= set(df.columns):
-                mit = next((c for c in ("mitigate", "mitigation") if c in df.columns), None)
-                if mit:
-                    df["scenario"] = df[mit].map({False: "No mitigation", True: "Mitigated"})
+            if df is not None and {"weeks", "mitigation", "total_lost_meters", "total_lost_margin_eur"} <= set(df.columns):
+                df["outage"] = df["weeks"].map(lambda w: f"{w:g} wk")
+                df["scenario"] = df["mitigation"].map({False: "No mitigation", True: "Mitigated"})
                 st.altair_chart(alt.Chart(df).mark_bar().encode(
-                    x="weeks:O", y=alt.Y("total_lost_margin_eur:Q", title="Lost margin (€)"),
-                    **({"xOffset": "scenario:N", "color": SCENARIO} if mit else {})), width="stretch")
-            cols = ["weeks", "mitigation", "total_lost_meters", "total_lost_margin_eur", "mitigation_extra_cost_eur"]
-            show(df[[c for c in cols if c in df.columns]] if df is not None and "weeks" in df.columns else res["scenario_table"])
+                    x=alt.X("outage:N", title=None, sort=None, axis=alt.Axis(labelAngle=0)), xOffset="scenario:N",
+                    y=alt.Y("total_lost_margin_eur:Q", title="Lost margin (€)"), color=SCENARIO,
+                    tooltip=["outage", "scenario", "total_lost_meters", "total_lost_margin_eur"]), width="stretch")
+                num = lambda title: st.column_config.NumberColumn(title, format="localized")  # noqa: E731
+                st.dataframe(df, hide_index=True, column_order=(
+                    "outage", "scenario", "total_lost_meters", "total_lost_margin_eur", "mitigation_extra_cost_eur"),
+                    column_config={"outage": "Outage", "scenario": "Scenario", "total_lost_meters": num("Lost output (m)"),
+                                   "total_lost_margin_eur": num("Lost margin (€)"),
+                                   "mitigation_extra_cost_eur": num("Extra cost (€)")})
+            else:
+                show(res["scenario_table"])
     with right.container(border=True):
         st.markdown("**Stock coverage**")
-        st.dataframe(pd.DataFrame([{"plant / material": k, "full cover (d)": v,
-                                    "shortage day": a["first_shortage_day"].get(k),
-                                    "shortage day (mitigated)": b["first_shortage_day"].get(k)}
+        day = lambda d: f"day {d}" if d is not None else "—"  # noqa: E731
+        st.dataframe(pd.DataFrame([{"plant · material": pair_label(k), "full cover (days)": v,
+                                    "shortage": day(a["first_shortage_day"].get(k)),
+                                    "shortage (mitigated)": day(b["first_shortage_day"].get(k))}
                                    for k, v in a["inventory_coverage_days"].items()]), hide_index=True)
 
     section("mitigation")
