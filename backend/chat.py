@@ -574,8 +574,8 @@ def signals(site_or_material: str | None = None, check_weather: bool = True) -> 
     elif x.upper() in PLANTS:
         sites, mats, what = [x.upper()], {e["material"] for e in INCOMING[x.upper()]}, _label(x.upper())
     elif m:
-        sites = (sorted({e["src"] for e in EDGES if e["material"] == m})
-                 + sorted({e["dst"] for e in EDGES if e["material"] == m and e["dst"] in PLANTS}))
+        sites = (sorted({e["dst"] for e in EDGES if e["material"] == m and e["dst"] in PLANTS})  # our plants first
+                 + sorted({e["src"] for e in EDGES if e["material"] == m}, key=lambda s: (SUPPLIERS[s]["tier"], s)))
         mats, what = {m}, MATS[m]["name"]
     else:
         sid, err = _supplier(x)
