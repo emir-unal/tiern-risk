@@ -136,6 +136,12 @@ def _intent(q: str) -> bool:
     return bool(INTENT.search(q) or events.disruption(q)[0])
 
 
+def _product(q: str) -> str | None:
+    """Product id ("PE100-110") or full product name in the question."""
+    return next((p for p, r in PRODUCTS.items() if re.search(rf"(?<![\w-]){re.escape(p)}(?![\w-])", q, re.I)
+                 or r["name"].lower() in q.lower()), None)
+
+
 def out_of_scope(q: str) -> bool:
     """A question about people (CEO, owners, staff, ...), unless it describes a disruption ("staff strike")."""
     return bool(PEOPLE.search(q)) and not events.disruption(q)[0]
@@ -1156,7 +1162,7 @@ def _route(q: str) -> tuple[dict | None, str, list[str]]:
     if f:
         return f, q, notes
     names = _names(q)
-    entity = bool(parse(q, llm=False) or _materials(q) or NEWS_ID.search(q) or any(_known(n) for n in names))
+    entity = bool(parse(q, llm=False) or _materials(q) or _product(q) or NEWS_ID.search(q) or any(_known(n) for n in names))
     if GENERAL_OOS.search(q) or (not entity and not DOMAIN.search(q)):
         return _plain(f"{OUTSIDE[de]} {CAN[de]}", ["out-of-scope guard"]), q, notes
     if not entity and WEATHER_Q.search(q):
@@ -1219,6 +1225,10 @@ def _rules(question: str, llm: bool = True) -> dict:
                 "evidence": f["evidence"], "verified_facts": top, "all_facts": f["facts"],
                 "inferred_dependencies": f["inferred"], "assumptions": assumptions,
                 "scenario": {"supplier_id": sc["supplier_id"], "weeks": float(sc["weeks"])}}
+    pid = None if sc else _product(q)
+    if pid and not ALT_Q.search(q) and not PRICE_Q.search(q):  # "Which suppliers does PE100-110 depend on?"
+        return _tool_answer(f"{_label(pid)} is made at {_nm(PRODUCTS[pid]['plant'])}. Every supplier behind it, "
+                            "Tier 1 to 3 (bom.csv, supply_edges.csv):", [upstream(pid)])
     mats = sorted(_materials(q) or (events.OUT_MATS[sc["supplier_id"]] if sc else set()))
     if mats and ALT_Q.search(q):
         d = sc["supplier_id"] if sc else None
