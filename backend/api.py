@@ -70,8 +70,8 @@ def analyze(news_id: str | None = None, text: str | None = None, weeks: float | 
         ev = events.extract_event(text)
     except Exception:  # LLM down or malformed answer: the demo must keep working
         ev = events.keyword_event(text)
-    out ={"event": ev, "graph": None, "sim_no_mitigation": None, "sim_mitigated": None,
-           "alternatives": [], "emails": [], "assumptions": ASSUMPTIONS}
+    out = {"event": ev, "graph": None, "sim_no_mitigation": None, "sim_mitigated": None,
+           "alternatives": [], "emails": [], "assumptions": ASSUMPTIONS, "scenario_table": None, "sensitivity": None}
     sid = ev["company_id"]
     if not ev["relevant"] or sid not in SUPPLIERS:
         return out
@@ -88,7 +88,8 @@ def analyze(news_id: str | None = None, text: str | None = None, weeks: float | 
                 f"share {e['share']:.0%} ({e.get('evidence', 'no evidence')})"
                 for e in g["edges"] if e["affected"] and not e["verified"]]
     out.update(graph=g, sim_no_mitigation=no_mit, sim_mitigated=sim.simulate(sid, w, mitigate=True, data=DATA),
-               alternatives=alts, emails=emails, assumptions=ASSUMPTIONS + inferred)
+               alternatives=alts, emails=emails, assumptions=ASSUMPTIONS + inferred,
+               scenario_table=sim.scenario_table(sid, DATA), sensitivity=sim.sensitivity(sid, w, DATA))
     return out
 
 

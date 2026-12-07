@@ -12,7 +12,8 @@ os.environ.pop("NEO4J_URI", None)
 import sim  # noqa: E402
 from backend import api  # noqa: E402
 
-KEYS = {"event", "graph", "sim_no_mitigation", "sim_mitigated", "alternatives", "emails", "assumptions"}
+KEYS = {"event", "graph", "sim_no_mitigation", "sim_mitigated", "alternatives", "emails", "assumptions",
+        "scenario_table", "sensitivity"}
 EVENT_KEYS = {"relevant", "company_id", "company_name", "materials", "weeks", "confidence", "rationale"}
 
 
@@ -74,6 +75,15 @@ class N1Polyvest(unittest.TestCase):
         self.assertEqual([(m["supplier_id"], m["material"]) for m in self.r["emails"]], top)
         self.assertTrue(all(m["subject"] and m["body"] for m in self.r["emails"]))
 
+    def test_scenario_table_and_sensitivity(self):
+        self.assertEqual(self.r["scenario_table"], json.loads(json.dumps(sim.scenario_table("S11"))))
+        self.assertEqual(self.r["sensitivity"], json.loads(json.dumps(sim.sensitivity("S11", 4.0))))
+        row = next(x for x in self.r["scenario_table"] if (x["weeks"], x["mitigation"]) == (4.0, False))
+        self.assertEqual(row["total_lost_meters"], self.r["sim_no_mitigation"]["total_lost_meters"])
+        s = self.r["sensitivity"]
+        self.assertEqual(s["inferred_edges"], self.r["sim_no_mitigation"]["inferred_links_used"])
+        self.assertGreater(s["delta_margin_eur"], 0)  # part of the N1 loss rests on the inferred Baltic link
+
     def test_weeks_override(self):
         two, eight = analyze(news_id="N1", weeks=2), analyze(news_id="N1", weeks=8)
         self.assertLess(two["sim_no_mitigation"]["total_lost_meters"], eight["sim_no_mitigation"]["total_lost_meters"])
@@ -89,6 +99,8 @@ class NoFalseAlarms(unittest.TestCase):
                 self.assertIsNone(r["event"]["company_id"])
                 self.assertIsNone(r["sim_no_mitigation"])
                 self.assertIsNone(r["graph"])
+                self.assertIsNone(r["scenario_table"])
+                self.assertIsNone(r["sensitivity"])
                 self.assertEqual((r["alternatives"], r["emails"]), ([], []))
                 self.assertTrue(r["event"]["rationale"])
 
