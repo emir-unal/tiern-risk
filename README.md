@@ -25,7 +25,7 @@ news text ──▶ event extraction ──▶ supply graph ──▶ simulation
 | Simulation | For each plant/material pair: when the loss reaches the plant (lead time + buffer at each tier), stock coverage, first safety-stock breach, first shortage, lost metres per product, lost revenue and margin; with mitigation, spot purchases from alternatives within their spare capacity, lead time and qualification time. |
 | Alternatives | Every supplier that can deliver the affected materials, ranked by `ready_in_days` (lead + qualification), then price; `upstream_risk` flags an alternative that itself depends on the disrupted company. |
 | Recommendation + e-mails | One sentence built from the sim and the alternatives table only (no LLM, no invented numbers); one RFQ draft per supplier for the top 3 suppliers without upstream risk. |
-| Dashboard | Graph and map, KPI cards, loss and stock-runway charts, 2/4/8-week comparison, alternatives, drafts, assumptions, sensitivity and a grounded Q&A ("Ask the analyst"). |
+| Dashboard | Event line, KPI row, supply chain graph or map beside the recommended action, then tabs: Impact (stock runway, coverage, 2/4/8-week comparison, lost output per product), Alternatives & RFQ (drafts with Copy), Evidence & assumptions (sensitivity), Signals (risk feed, weather, prices) and Ask (grounded Q&A). |
 
 The REST contract (`POST /analyze` with `news_id`, `feed_id` or `text`, `/simulate`, `/chat`, `GET /graph`, `/news`, `/feed`, `/health`) is in `CLAUDE.md`.
 
@@ -68,9 +68,9 @@ The REST contract (`POST /analyze` with `news_id`, `feed_id` or `text`, `/simula
 ./run.sh --offline    # same, ignoring .env: keyword extraction, CSV graph
 ./run.sh --demo-weather   # adds ONE illustrative storm alert at Polyvest (Antwerp), labelled "illustrative"; combines with --offline
 NEWS_LIVE=1 ./run.sh      # adds live Google News RSS headlines to the risk feed (off by default; --offline turns it off)
-.venv/bin/python -m unittest    # 111 tests, offline (the Neo4j parity test runs only if Aura is reachable)
+.venv/bin/python -m unittest    # 116 tests, offline (the Neo4j parity test runs only if Aura is reachable)
 ```
-Needs Python 3.11+ (macOS: `brew install python@3.12`). Other ports: `API_PORT=8010 UI_PORT=8511 ./run.sh`.
+Needs Python 3.11+ (macOS: `brew install python@3.12`). The first start needs internet to install the requirements; after that `--offline` runs without a network. Other ports: `API_PORT=8010 UI_PORT=8511 ./run.sh`.
 Logs: `.venv/logs/`. Manual start: `.venv/bin/uvicorn backend.api:app --port 8000` and
 `.venv/bin/streamlit run app/app.py`.
 

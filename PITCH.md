@@ -20,23 +20,25 @@ One screen from news to action:
 ### 3. Live demo flow
 1. **Live risk feed** (12 synthetic headlines, `data/news_feed.json`): 3 flagged as relevant (Rhine Crackers fire,
    Baltic Refinery strike, Vinylis flood); traps filtered out (same city, look-alike name "Polyvesta Foods",
-   fire at a company outside our network, good news about a supplier). In the app: the "📡 Live risk feed" panel,
+   fire at a company outside our network, good news about a supplier). In the app: the **Signals** tab,
    then **Source → Risk feed** to analyse an item (e.g. F01 Rhine Crackers, a Tier-3 fire).
 2. **Analyze N1**: Polyvest Petrochemicals, Antwerp, about 4 weeks, PE100 and PP. We are not a direct customer of Polyvest.
 3. **Impact**: graph Tier-2 → Tier-1 → plants → pipes; the dashed Polyvest → Baltic Compounds link is *inferred*.
    Hamm has **8 days** of full PE100 cover, first shortage on **day 26**. Without action: **165,181 m** of pipe and
-   **€365,367** margin lost. Slider: 2 weeks 14,202 m, 8 weeks 646,081 m.
+   **€365,367** margin lost. Outage duration: 2 weeks 14,202 m (mitigation avoids all of it for €31,961), 8 weeks 646,081 m.
 4. **Alternatives and recommendation**: Gulf Polymers and Iberia Resins are ready in 9–10 days, no qualification needed;
    Adria, Egeus and AsiaPoly need 30–45 days of qualification. Recommendation: 297 t PE100 + 195 t PP from Gulf,
    233 t PE100 + 52 t PP from Iberia. Loss drops to **14,941 m / €39,725** for **€62,754** extra spot cost.
 5. **RFQ draft**: tons and delivery date from the simulation, asks for spot price and fastest lead time. A human sends it.
-6. **Chat**: "What happens if our main supplier of polymer granulate cannot deliver for four weeks?" The answer comes in three parts:
+6. **Chat**: "What happens if our main supplier of polymer granulate cannot deliver for four weeks?" (the brief's own question: a separate what-if on our largest direct
+   supplier of polymer granulate, Rhein Polymer Handel). The answer comes in three parts:
    verified facts, inferred dependencies, assumptions.
 7. *(Optional)* External signals: a PE100 price alert (+20%, illustrative series), and with `./run.sh --demo-weather`
    (`WEATHER_DEMO=1`) one storm alert at the Antwerp site, labelled "illustrative".
 
 ### 4. Why the numbers are trustworthy
-- **Deterministic simulation**: same input, same output, and every figure on screen comes from `sim.py` or the data files.
+- **Deterministic simulation**: same input, same output, and every impact figure on screen comes from `sim.py` or the data files
+  (weather and price signals are labelled as forecast or illustrative).
 - **The LLM never computes**: it only reads news and polishes wording. A polished e-mail or chat summary that contains a
   number not in the simulation output is thrown away, and the template is used instead.
 - **Verified vs inferred**: 31 links verified (contract, supplier declaration, public report), 3 inferred (customs data,
