@@ -15,7 +15,6 @@ News event → LLM extracts company → Neo4j graph traces Tier-3→Tier-1→pla
 - `events.extract_event(text:str)->dict`: `{"relevant":bool,"company_id":str|None,"company_name":str,"materials":[str],"weeks":float,"confidence":float,"rationale":str}` (relevant=False for strike/snow/unrelated news). `events.keyword_event(text)` = no-LLM fallback, same shape: keep it.
 - `graph.get_graph(disrupted:list[str])->dict`: `{"nodes":[{"id","name","type":"supplier|plant|product|material","tier":int|None,"lat","lon","affected":bool}],"edges":[{"src","dst","material","share","verified":bool,"affected":bool}]}`
 - `sim.simulate(supplier_id,weeks,mitigate=True)->dict`: see sim.py docstring (already implemented). Adds `stock_t_by_day: {"P_x/M_y": [float]}` (affected plant/material pairs, day 0..horizon) for the runway chart (C).
-- `events.weather_alerts()->[{"supplier_id","name","alert","value","date"}]`: Open-Meteo forecast for supplier lat/lon, thresholds as constants, cached in memory, offline → `[]` (A). REST `GET /weather` (C).
 - `mail_draft.draft_email(supplier_id:str,material_id:str,weeks:float,context:dict)->{"subject":str,"body":str}`
 - `chat.answer(question:str)->{"answer":str,"evidence":[str]}` (grounded in graph/sim results; say "unknown" if not in data)
 - REST (C): `POST /analyze {news_id|text, weeks?}` → `{event, graph, sim_no_mitigation, sim_mitigated, alternatives, emails, assumptions}`; `POST /simulate {supplier_id,weeks,mitigate}`; `POST /chat {question}`; `GET /graph?disrupted=S11`; `GET /health`; `GET /news`
@@ -36,6 +35,8 @@ graph: {nodes: [ {id: str = "S01", name: str = "Rhein Polymer Handel", type: "su
         edges: [ {src: str = "S11", dst: str = "S02", material: str = "M_PE100", share: float|null = 0.4 (null on plant->product),
                   verified: bool = false, affected: bool = true, evidence: str = "inferred: customs/shipping data"} ],  # 41 edges
         source: "neo4j"|"csv" = "neo4j"}   # where the impact trace ran; identical result either way (tests/test_graph.py)
+        # get_graph(ids, materials=True) / GET /graph?disrupted=S11&materials=true also adds type "material" nodes
+        # (tier/lat/lon null) and material -> product BOM edges (share null); /analyze does not, until the dashboard draws them
 sim_no_mitigation, sim_mitigated: {        # identical keys; straight from sim.simulate(company_id, weeks, mitigate)
   disrupted: [str] = ["S11"]   weeks: float = 4.0   mitigation: bool = false | true
   affected_paths: [ {plant: str = "P_HAM", material: str = "M_PE100", via: str = "S01" (Tier-1 supplier),
@@ -56,8 +57,10 @@ sim_no_mitigation, sim_mitigated: {        # identical keys; straight from sim.s
 alternatives: [ {supplier_id: str = "S08", name: str = "Gulf Polymers Trading", material: str = "M_PP",
                  spare_t_per_month: float = 200.0, price_eur_t: float = 1150.0, lead_days: int = 9, qualification_days: int = 0,
                  ready_in_days: int = 9, needs_qualification: bool = false, upstream_risk: bool = false, rank: int = 1} ]  # 8 rows
-emails: [ {supplier_id: str = "S08", material: str = "M_PP", subject: str = "RFQ: PP copolymer granulate, ...", body: str,
-           materials: [str] = ["M_PP","M_PE100"]  **[optional]** once drafts are merged per supplier; `material` stays} ]  # 3 drafts, never sent
+emails: [ {supplier_id: str = "S08", material: str = "M_PP" (first of materials), materials: [str] = ["M_PP","M_PE100"],
+           subject: str = "RFQ: PP copolymer granulate, ...", body: str} ]
+         # one draft per supplier (N1: S08, S09, S22): top 3 suppliers without upstream_risk, all their alternatives' materials
+         # in rank order; draft_email(supplier_id, "M_PP,M_PE100", ...) gets them comma separated. Drafts only, never sent
 assumptions: [str] = ["All companies, plants and numbers are synthetic (gen_data.py).", ...,
                       "Inferred (unverified) link used: S11 -> S02 M_PE100 share 40% (inferred: customs/shipping data)"]
 scenario_table: [ {weeks: float = 4, mitigation: bool = false, total_lost_meters: int = 182356, total_lost_margin_eur: int = 394023,
@@ -68,14 +71,19 @@ sensitivity: {weeks: float = 4.0, mitigation: false, with_inferred_meters: int =
               delta_margin_eur: int = 95232, inferred_edges: [str] = ["S11->S02 M_PE100", "S11->S02 M_PP"]}
               # loss (no mitigation) if inferred links are real vs. only verified links exist; null if not relevant
 weather: [ {supplier_id: str, name: str, alert: str, value: float, date: str} ]   always present: affected suppliers only; [] if
-         no module yet/none/error/offline/>4 s; same item shape as GET /weather. *(illustrative: {"S11","Polyvest Petrochemicals","heavy snow",25.0,"2026-12-09"})*
+         no module yet/none/error/offline/>4 s; item = a weather.site_alerts item + supplier_id, name. *(illustrative: {"S11","Polyvest Petrochemicals","heavy snow",25.0,"2026-12-09"})*
 prices:  [ {material: str, price_eur_t: float, change_pct: float, alert: str} ]   always present: affected materials only; [] if no module yet/none/error/offline/>4 s
          *(illustrative: {"M_PE100", 1265.0, 5.4, "PE100 +5.4% in 4 weeks"})*
+recommendation: str|null = "Order from Gulf Polymers Trading (S08): 307 t PE100 + 201 t PP, ready in 9 days; Iberia Resins (S09):
+                242 t PE100 + 54 t PP, ready in 10 days. This cuts the lost margin from €394,023 to €50,582 (€343,441 avoided)
+                for €64,954 extra purchasing cost; remaining shortage from P_HAM/M_PE100 day 38."
+                # no LLM: tons = sim_mitigated.mitigation_volumes_t, days = alternatives.ready_in_days, € = sim totals;
+                # suppliers by ready day; flags "(needs qualification)" / "(upstream risk ...)"; null if not relevant
 ```
-Sources of the optional fields (A, proposed, A confirms): `weather.get_risk(lat:float, lon:float)->[{"alert":str,"value":float,"date":str}]`,
+Sources of the optional fields (A): `weather.site_alerts(lat:float, lon:float)->[{"alert":str,"value":float,"date":str}]`,
 called per affected supplier (C adds supplier_id/name); `prices.price_alerts()->[{"material","price_eur_t","change_pct","alert"}]`.
 C calls both only if the module exists, in a thread pool with try/except and a 4 s budget: they can never break `/analyze`.
-Errors: unknown `news_id` → 404; neither `news_id` nor `text` → 422. `POST /simulate` unknown `supplier_id` → 404.
+Errors: unknown `news_id` → 404; neither `news_id` nor `text` → 422; any other failure in `/analyze` → 500 `"analyze failed: <Exception>: <msg>"`. `POST /simulate` unknown `supplier_id` → 404.
 
 `POST /chat {"question": str}` → `{"answer": str, "evidence": [str]}` = `chat.answer(question:str)` (A). Answer only from graph/sim/CSV
 results; anything else → say "unknown". `evidence` = where each figure came from, e.g. `["sim.simulate('S11', 4, mitigate=False)",

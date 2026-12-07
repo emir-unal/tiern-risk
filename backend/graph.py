@@ -26,7 +26,8 @@ EDGES = _rd("supply_edges.csv")
 BOM = defaultdict(list)
 for r in _rd("bom.csv"):
     BOM[r["product"]].append(r["material"])
-RAW = {r["id"] for r in _rd("materials.csv") if r["category"] == "raw"}
+MATERIALS = {r["id"]: r for r in _rd("materials.csv")}
+RAW = {m for m, r in MATERIALS.items() if r["category"] == "raw"}
 IN_MATS = defaultdict(set)
 for e in EDGES:
     IN_MATS[e["dst"]].add(e["material"])
@@ -90,7 +91,9 @@ def _neo4j_hit(disrupted):
         return None
 
 
-def get_graph(disrupted: list[str]) -> dict:
+def get_graph(disrupted: list[str], materials: bool = False) -> dict:
+    """materials=True also adds one node per BOM material and a material -> product edge for each BOM line,
+    so a product can be traced back to its materials (affected = that material is short at the product's plant)."""
     disrupted = set(disrupted)
     keys = _neo4j_hit(disrupted) if disrupted else None
     if keys is None:
@@ -120,4 +123,11 @@ def get_graph(disrupted: list[str]) -> dict:
                           "lat": None, "lon": None, "affected": bool(lost)}
         edges.append({"src": p["plant"], "dst": p["id"], "material": (lost or BOM[p["id"]])[0], "share": None,
                       "verified": True, "affected": bool(lost), "evidence": "bill of materials"})
+        for m in BOM[p["id"]] if materials else []:
+            short = m in hit[p["plant"]]
+            n = nodes.setdefault(m, {"id": m, "name": MATERIALS[m]["name"], "type": "material", "tier": None,
+                                     "lat": None, "lon": None, "affected": False})
+            n["affected"] |= short
+            edges.append({"src": m, "dst": p["id"], "material": m, "share": None,
+                          "verified": True, "affected": short, "evidence": "bill of materials"})
     return {"nodes": list(nodes.values()), "edges": edges, "source": "csv" if keys is None else "neo4j"}

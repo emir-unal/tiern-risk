@@ -30,6 +30,18 @@ class CSVPath(unittest.TestCase):
         hit = {n["id"] for n in g["nodes"] if n["affected"]}
         self.assertTrue({"S11", "S01", "S02", "P_HAM", "P_POZ"} <= hit)
 
+    def test_material_nodes_trace_product_to_materials(self):
+        with mock.patch.dict(os.environ, {"NEO4J_URI": ""}):
+            plain, g = graph.get_graph(["S11"]), graph.get_graph(["S11"], materials=True)
+        self.assertNotIn("material", {n["type"] for n in plain["nodes"]})  # default shape unchanged
+        mats = {n["id"]: n for n in g["nodes"] if n["type"] == "material"}
+        self.assertEqual([n for n in g["nodes"] if n["id"] not in mats], plain["nodes"])  # only additions
+        self.assertEqual([e for e in g["edges"] if e["src"] not in mats], plain["edges"])
+        into = {(e["src"], e["affected"]) for e in g["edges"] if e["dst"] == "PE100-110" and e["src"] in mats}
+        self.assertEqual(into, {("M_PE100", True), ("M_MB", False), ("M_PACK", False)})  # bom.csv
+        self.assertTrue(mats["M_PE100"]["affected"] and mats["M_PP"]["affected"])
+        self.assertEqual({e["dst"] for e in g["edges"] if e["src"] in mats}, {p["id"] for p in graph.PRODUCTS})
+
     def test_unreachable_neo4j_falls_back_fast(self):
         env = {"NEO4J_URI": "neo4j://127.0.0.1:1", "NEO4J_USER": "neo4j", "NEO4J_PASSWORD": "x"}
         with mock.patch.dict(os.environ, env), mock.patch.dict(graph._neo, {"driver": None, "down_until": 0.0}):

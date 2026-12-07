@@ -67,6 +67,36 @@ def alternatives(disrupted: str, materials: set[str], hit_nodes: set[str]) -> li
     return [dict(r, rank=i + 1) for i, r in enumerate(rows)]
 
 
+def recommendation(no_mit: dict, mit: dict, alts: list[dict]) -> str:
+    """Short mitigation advice, no LLM: every figure is copied from the sim results or the alternatives table."""
+    if not no_mit["total_lost_meters"]:
+        return "No production loss expected within the horizon: no extra order needed, keep monitoring."
+    if not mit["mitigation_volumes_t"]:
+        return (f"No alternative supplier can deliver in time: expect a lost margin of "
+                f"€{no_mit['total_lost_margin_eur']:,}; consider customer allocation.")
+    alt = {(a["supplier_id"], a["material"]): a for a in alts}
+    orders = {}  # supplier -> [(material, t, alternative row)]
+    for key, t in sorted(mit["mitigation_volumes_t"].items()):  # sim builds the dict from a set: fix the order
+        m, s = key.split("<-")
+        if t > 0:
+            orders.setdefault(s, []).append((m, t, alt.get((s, m), {})))
+    parts = []
+    ready = lambda items: max((x["ready_in_days"] for _, _, x in items if x), default=10**6)  # noqa: E731
+    for s, items in sorted(orders.items(), key=lambda kv: (ready(kv[1]), -sum(t for _, t, _ in kv[1]))):
+        a = [x for _, _, x in items if x]
+        tons = " + ".join(f"{t:,} t {MATS[m]['name'].split()[0]}" for m, t, _ in items)
+        when = f", ready in {max(x['ready_in_days'] for x in a)} days" if a else ""
+        flags = (" (needs qualification)" if any(x["needs_qualification"] for x in a) else "") + \
+                (" (upstream risk: fed by the disrupted supplier)" if any(x["upstream_risk"] for x in a) else "")
+        parts.append(f"{SUPPLIERS[s]['name']} ({s}): {tons}{when}{flags}")
+    saved = no_mit["total_lost_margin_eur"] - mit["total_lost_margin_eur"]
+    rest = ("no remaining shortage" if not mit["first_shortage_day"] else "remaining shortage from " + ", ".join(
+        f"{k} day {d}" for k, d in sorted(mit["first_shortage_day"].items(), key=lambda kv: kv[1])))
+    return (f"Order from {'; '.join(parts)}. This cuts the lost margin from €{no_mit['total_lost_margin_eur']:,} "
+            f"to €{mit['total_lost_margin_eur']:,} (€{saved:,} avoided) for €{mit['mitigation_extra_cost_eur']:,} "
+            f"extra purchasing cost; {rest}.")
+
+
 def _optional(module: str, fn: str):
     try:
         return getattr(importlib.import_module(f"backend.{module}"), fn)
@@ -77,9 +107,9 @@ def _optional(module: str, fn: str):
 def extras(g: dict, materials: set[str]) -> tuple[list, list]:
     """weather alerts for affected suppliers, price alerts for affected materials. [] for any source that
     is missing, raises, returns junk or is slower than EXT_TIMEOUT: they can never break /analyze."""
-    get_risk, price_alerts = _optional("weather", "get_risk"), _optional("prices", "price_alerts")
+    site_alerts, price_alerts = _optional("weather", "site_alerts"), _optional("prices", "price_alerts")
     sups = [n for n in g["nodes"] if n["type"] == "supplier" and n["affected"] and n["lat"] is not None]
-    wf = [(n, EXT_POOL.submit(get_risk, n["lat"], n["lon"])) for n in sups] if get_risk else []
+    wf = [(n, EXT_POOL.submit(site_alerts, n["lat"], n["lon"])) for n in sups] if site_alerts else []
     pf = EXT_POOL.submit(price_alerts) if price_alerts else None
     deadline = time.monotonic() + EXT_TIMEOUT
 
@@ -95,7 +125,7 @@ def extras(g: dict, materials: set[str]) -> tuple[list, list]:
 
 def analyze(news_id: str | None = None, text: str | None = None, weeks: float | None = None) -> dict:
     if text is None:
-        n = NEWS[news_id]  # KeyError -> 404 in the endpoint
+        n = NEWS[news_id]  # the endpoint checks news_id first (404)
         text = f"{n['headline']}. {n['body']}"
     try:
         ev = events.extract_event(text)
@@ -103,7 +133,7 @@ def analyze(news_id: str | None = None, text: str | None = None, weeks: float | 
         ev = events.keyword_event(text)
     out = {"event": ev, "graph": None, "sim_no_mitigation": None, "sim_mitigated": None,
            "alternatives": [], "emails": [], "assumptions": ASSUMPTIONS, "scenario_table": None, "sensitivity": None,
-           "weather": [], "prices": []}
+           "weather": [], "prices": [], "recommendation": None}
     sid = ev["company_id"]
     if not ev["relevant"] or sid not in SUPPLIERS:
         return out
@@ -113,15 +143,19 @@ def analyze(news_id: str | None = None, text: str | None = None, weeks: float | 
     hit_nodes = {n["id"] for n in g["nodes"] if n["affected"]}
     mats = {p["material"] for p in no_mit["affected_paths"]} or set(ev["materials"])
     alts = alternatives(sid, mats, hit_nodes)
-    top = [a for a in alts if not a["upstream_risk"]][:3]
-    with ThreadPoolExecutor(3) as pool:  # mail_draft may call an LLM: draft the 3 e-mails in parallel
-        drafts = pool.map(lambda a: mail_draft.draft_email(a["supplier_id"], a["material"], w, {"event": ev}), top)
-        emails = [{"supplier_id": a["supplier_id"], "material": a["material"], **d} for a, d in zip(top, drafts)]
+    top = {}  # one e-mail per supplier: top 3 suppliers without upstream risk, all their materials in rank order
+    for a in alts:
+        if not a["upstream_risk"] and (a["supplier_id"] in top or len(top) < 3):
+            top.setdefault(a["supplier_id"], []).append(a["material"])
+    with ThreadPoolExecutor(3) as pool:  # mail_draft may call an LLM: draft the e-mails in parallel
+        drafts = pool.map(lambda s: mail_draft.draft_email(s, ",".join(top[s]), w, {"event": ev}), top)
+        emails = [{"supplier_id": s, "material": top[s][0], "materials": top[s], **d} for s, d in zip(top, drafts)]
     weather, prices = extras(g, mats)
     inferred = [f"Inferred (unverified) link used: {e['src']} -> {e['dst']} {e['material']} "
                 f"share {e['share']:.0%} ({e.get('evidence', 'no evidence')})"
                 for e in g["edges"] if e["affected"] and not e["verified"]]
-    out.update(graph=g, sim_no_mitigation=no_mit, sim_mitigated=sim.simulate(sid, w, mitigate=True, data=DATA),
+    mit = sim.simulate(sid, w, mitigate=True, data=DATA)
+    out.update(graph=g, sim_no_mitigation=no_mit, sim_mitigated=mit, recommendation=recommendation(no_mit, mit, alts),
                alternatives=alts, emails=emails, assumptions=ASSUMPTIONS + inferred,
                scenario_table=sim.scenario_table(sid, DATA), sensitivity=sim.sensitivity(sid, w, DATA),
                weather=weather, prices=prices)
@@ -142,10 +176,12 @@ def news():
 def analyze_endpoint(req: AnalyzeReq):
     if not req.news_id and not req.text:
         raise HTTPException(422, "give news_id or text")
+    if not req.text and req.news_id not in NEWS:
+        raise HTTPException(404, f"unknown news_id {req.news_id}")
     try:
         return analyze(req.news_id, req.text, req.weeks)
-    except KeyError:
-        raise HTTPException(404, f"unknown news_id {req.news_id}")
+    except Exception as e:  # a bug, not bad input: say what broke instead of a misleading 404
+        raise HTTPException(500, f"analyze failed: {type(e).__name__}: {e}") from e
 
 
 @app.post("/simulate")
@@ -161,5 +197,5 @@ def chat_endpoint(req: ChatReq):
 
 
 @app.get("/graph")
-def graph_endpoint(disrupted: str = ""):
-    return graph.get_graph([s for s in disrupted.split(",") if s])
+def graph_endpoint(disrupted: str = "", materials: bool = False):
+    return graph.get_graph([s for s in disrupted.split(",") if s], materials=materials)

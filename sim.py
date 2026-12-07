@@ -106,9 +106,6 @@ def simulate(disrupted, weeks, mitigate=True, data=None, extra_days=60):
                 first_short.setdefault(k, day)
         for k in track: series[k].append(round(stock[k], 1))
     # production impact
-    plant_frac = {pt: [1.0] * (horizon + 1) for pt in {p["plant"] for p in prods}}
-    for (pt, m), arr in unmet_frac.items():
-        for d in range(horizon + 1): plant_frac[pt][d] = min(plant_frac[pt][d], 1 - arr[d])
     # a product is only limited by materials it uses
     bomp = defaultdict(list)
     for b in bom: bomp[b["product"]].append(b["material"])

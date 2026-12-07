@@ -3,8 +3,10 @@ Run from the repo root: .venv/bin/python -m unittest -v   (pytest also collects 
 """
 import json
 import os
+import re
 import time
 import unittest
+from unittest import mock
 
 os.environ.pop("OPENAI_API_KEY", None)
 os.environ.pop("NEO4J_URI", None)
@@ -13,7 +15,7 @@ import sim  # noqa: E402
 from backend import api  # noqa: E402
 
 KEYS = {"event", "graph", "sim_no_mitigation", "sim_mitigated", "alternatives", "emails", "assumptions",
-        "scenario_table", "sensitivity", "weather", "prices"}
+        "scenario_table", "sensitivity", "weather", "prices", "recommendation"}
 EVENT_KEYS = {"relevant", "company_id", "company_name", "materials", "weeks", "confidence", "rationale"}
 
 
@@ -70,10 +72,13 @@ class N1Polyvest(unittest.TestCase):
         self.assertFalse(by_id[("S08", "M_PE100")]["needs_qualification"])  # Gulf: immediate
         self.assertTrue(by_id[("S22", "M_PE100")]["needs_qualification"])  # Adria: 45 days qualification
 
-    def test_three_email_drafts_for_top_alternatives(self):
-        top = [(a["supplier_id"], a["material"]) for a in self.r["alternatives"]][:3]
-        self.assertEqual([(m["supplier_id"], m["material"]) for m in self.r["emails"]], top)
-        self.assertTrue(all(m["subject"] and m["body"] for m in self.r["emails"]))
+    def test_one_email_per_top_supplier(self):
+        mails = self.r["emails"]
+        self.assertEqual([m["supplier_id"] for m in mails], ["S08", "S09", "S22"])  # S08 once, with both materials
+        for m in mails:
+            mats = [a["material"] for a in self.r["alternatives"] if a["supplier_id"] == m["supplier_id"]]
+            self.assertEqual((m["materials"], m["material"]), (mats, mats[0]))
+            self.assertTrue(m["subject"] and m["body"])
 
     def test_scenario_table_and_sensitivity(self):
         self.assertEqual(self.r["scenario_table"], json.loads(json.dumps(sim.scenario_table("S11"))))
@@ -83,6 +88,20 @@ class N1Polyvest(unittest.TestCase):
         s = self.r["sensitivity"]
         self.assertEqual(s["inferred_edges"], self.r["sim_no_mitigation"]["inferred_links_used"])
         self.assertGreater(s["delta_margin_eur"], 0)  # part of the N1 loss rests on the inferred Baltic link
+
+    def test_recommendation_uses_only_sim_and_alternative_figures(self):
+        rec, no, mit = self.r["recommendation"], self.r["sim_no_mitigation"], self.r["sim_mitigated"]
+        self.assertTrue(rec.startswith("Order from Gulf Polymers Trading (S08): 307 t PE100 + 201 t PP, ready in 9 days"))
+        for n in (no["total_lost_margin_eur"], mit["total_lost_margin_eur"], mit["mitigation_extra_cost_eur"],
+                  no["total_lost_margin_eur"] - mit["total_lost_margin_eur"]):
+            self.assertIn(f"€{n:,}", rec)
+        nums = set(re.findall(r"(?<![\w])\d+(?:,\d{3})*", rec))  # standalone figures, not ids like S08 or PE100
+        known = {f"{v:,}" for v in mit["mitigation_volumes_t"].values()} | \
+                {str(a["ready_in_days"]) for a in self.r["alternatives"]} | \
+                {str(d) for d in mit["first_shortage_day"].values()} | \
+                {f"{n:,}" for n in (no["total_lost_margin_eur"], mit["total_lost_margin_eur"], mit["mitigation_extra_cost_eur"],
+                                    no["total_lost_margin_eur"] - mit["total_lost_margin_eur"])}
+        self.assertLessEqual(nums, known)
 
     def test_weeks_override(self):
         two, eight = analyze(news_id="N1", weeks=2), analyze(news_id="N1", weeks=8)
@@ -101,6 +120,7 @@ class NoFalseAlarms(unittest.TestCase):
                 self.assertIsNone(r["graph"])
                 self.assertIsNone(r["scenario_table"])
                 self.assertIsNone(r["sensitivity"])
+                self.assertIsNone(r["recommendation"])
                 self.assertEqual((r["weather"], r["prices"]), ([], []))
                 self.assertEqual((r["alternatives"], r["emails"]), ([], []))
                 self.assertTrue(r["event"]["rationale"])
@@ -129,6 +149,13 @@ class Errors(unittest.TestCase):
             with self.assertRaises(api.HTTPException) as cm:
                 call()
             self.assertEqual(cm.exception.status_code, 404)
+
+    def test_internal_error_is_500_not_404(self):
+        with mock.patch.object(api.sim, "simulate", side_effect=KeyError("P_XYZ")):
+            with self.assertRaises(api.HTTPException) as cm:
+                api.analyze_endpoint(api.AnalyzeReq(news_id="N1"))
+        self.assertEqual(cm.exception.status_code, 500)
+        self.assertIn("KeyError", cm.exception.detail)
 
 
 if __name__ == "__main__":
