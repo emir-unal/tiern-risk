@@ -223,7 +223,7 @@ def trigger_demo():
 def item_weeks(i: str | None):
     """Outage length the feed item states (relevant items only), so the scenario matches the headline."""
     f = feed_by_id.get(i or next(iter(feed_by_id), ""))
-    return f["weeks"] if f and f["relevant"] and f["weeks"] else None
+    return min(f["weeks"], 52) if f and f["relevant"] and f["weeks"] else None  # /analyze accepts 0 < weeks <= 52
 
 
 def follow_feed():

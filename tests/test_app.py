@@ -9,6 +9,7 @@ from unittest import mock
 try:
     import altair  # noqa: F401  imported before the sys.modules patch below, which would drop them again
     import pandas  # noqa: F401  (numpy cannot be loaded twice in one process)
+    import streamlit as st
     from streamlit.testing.v1 import AppTest
 
     from backend import api
@@ -72,6 +73,17 @@ class DashboardTest(unittest.TestCase):
         self.at.button[-1].click().run()  # Reset to demo event
         self.ok()
         self.assertEqual((self.at.radio(key="news").value, self.at.button_group(key="weeks").value), ("N1", 4))
+
+    def test_feed_duration_is_capped_at_52_weeks(self):
+        long = [dict(f, weeks=104.0) if f["id"] == "F01" else f for f in api.feed()]  # e.g. a live headline: "two years"
+        st.cache_data.clear()  # feed() is cached per process
+        self.addCleanup(st.cache_data.clear)
+        with mock.patch.object(api, "feed", return_value=long):
+            self.at = AppTest.from_file(APP, default_timeout=120).run()
+            self.set("button_group", "src", "Risk feed")
+            self.set("selectbox", "feed", "F01")
+        self.assertEqual(self.at.button_group(key="weeks").value, 52)  # /analyze rejects more than 52
+        self.assertIn("Impact of a 52-week outage", self.page())
 
     def test_chat_answers_in_the_ask_tab(self):
         self.at.chat_input[0].set_value("What if our main polymer granulate supplier cannot deliver for four weeks?").run()
