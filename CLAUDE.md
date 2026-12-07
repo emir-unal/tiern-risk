@@ -15,7 +15,6 @@ News event → LLM extracts company → Neo4j graph traces Tier-3→Tier-1→pla
 - `events.extract_event(text:str)->dict`: `{"relevant":bool,"company_id":str|None,"company_name":str,"materials":[str],"weeks":float,"confidence":float,"rationale":str}` (relevant=False for strike/snow/unrelated news). `events.keyword_event(text)` = no-LLM fallback, same shape: keep it.
 - `graph.get_graph(disrupted:list[str])->dict`: `{"nodes":[{"id","name","type":"supplier|plant|product|material","tier":int|None,"lat","lon","affected":bool}],"edges":[{"src","dst","material","share","verified":bool,"affected":bool}]}`
 - `sim.simulate(supplier_id,weeks,mitigate=True)->dict`: see sim.py docstring (already implemented). Adds `stock_t_by_day: {"P_x/M_y": [float]}` (affected plant/material pairs, day 0..horizon) for the runway chart (C).
-- `events.weather_alerts()->[{"supplier_id","name","alert","value","date"}]`: Open-Meteo forecast for supplier lat/lon, thresholds as constants, cached in memory, offline → `[]` (A). REST `GET /weather` (C).
 - `mail_draft.draft_email(supplier_id:str,material_id:str,weeks:float,context:dict)->{"subject":str,"body":str}`
 - `chat.answer(question:str)->{"answer":str,"evidence":[str]}` (grounded in graph/sim results; say "unknown" if not in data)
 - REST (C): `POST /analyze {news_id|text, weeks?}` → `{event, graph, sim_no_mitigation, sim_mitigated, alternatives, emails, assumptions}`; `POST /simulate {supplier_id,weeks,mitigate}`; `POST /chat {question}`; `GET /graph?disrupted=S11`; `GET /health`; `GET /news`
@@ -70,7 +69,7 @@ sensitivity: {weeks: float = 4.0, mitigation: false, with_inferred_meters: int =
               delta_margin_eur: int = 95232, inferred_edges: [str] = ["S11->S02 M_PE100", "S11->S02 M_PP"]}
               # loss (no mitigation) if inferred links are real vs. only verified links exist; null if not relevant
 weather: [ {supplier_id: str, name: str, alert: str, value: float, date: str} ]   always present: affected suppliers only; [] if
-         no module yet/none/error/offline/>4 s; same item shape as GET /weather. *(illustrative: {"S11","Polyvest Petrochemicals","heavy snow",25.0,"2026-12-09"})*
+         no module yet/none/error/offline/>4 s; item = a weather.site_alerts item + supplier_id, name. *(illustrative: {"S11","Polyvest Petrochemicals","heavy snow",25.0,"2026-12-09"})*
 prices:  [ {material: str, price_eur_t: float, change_pct: float, alert: str} ]   always present: affected materials only; [] if no module yet/none/error/offline/>4 s
          *(illustrative: {"M_PE100", 1265.0, 5.4, "PE100 +5.4% in 4 weeks"})*
 recommendation: str|null = "Order from Gulf Polymers Trading (S08): 307 t PE100 + 201 t PP, ready in 9 days; Iberia Resins (S09):
