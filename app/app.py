@@ -140,7 +140,18 @@ st.session_state.setdefault("chat", [])
 
 
 def trigger_demo():
-    st.session_state.update(news=DEMO_NEWS, custom="", src="News")
+    st.session_state.update(news=DEMO_NEWS, custom="", src="News", weeks=4)
+
+
+def item_weeks(i: str | None):
+    """Outage length the feed item states (relevant items only), so the scenario matches the headline."""
+    f = feed_by_id.get(i or next(iter(feed_by_id), ""))
+    return f["weeks"] if f and f["relevant"] and f["weeks"] else None
+
+
+def follow_feed():
+    if st.session_state.get("src") == "Risk feed" and (w := item_weeks(st.session_state.get("feed"))):
+        st.session_state.weeks = w
 
 
 with st.sidebar:
@@ -148,16 +159,19 @@ with st.sidebar:
     st.button("🔥 Trigger demo event: polymer plant shutdown", on_click=trigger_demo, type="primary",
               width="stretch")
     src = st.segmented_control("Source", ["News", "Risk feed"], default="News", required=True, key="src",
-                               width="stretch") if scan else "News"
+                               width="stretch", on_change=follow_feed) if scan else "News"
     nid = fid = None
     if src == "News":
         nid = st.radio("News", list(by_id), key="news", format_func=lambda i: f"{i} · {by_id[i]['headline'][:48]}…")
     else:
-        fid = st.selectbox("Risk feed item", list(feed_by_id), key="feed", format_func=lambda i: (
+        fid = st.selectbox("Risk feed item", list(feed_by_id), key="feed", on_change=follow_feed, format_func=lambda i: (
             f"{'🔴' if feed_by_id[i]['relevant'] else '⚪'} {i} · {feed_by_id[i]['headline'][:44]}…"))
     custom = st.text_area("…or paste custom news", key="custom", height=100).strip()
-    weeks = st.segmented_control("Outage scenario", WEEKS, default=4, required=True, width="stretch",
-                                 format_func=lambda w: f"{w} wk")
+    options = sorted({*WEEKS, *([item_weeks(fid)] if fid and item_weeks(fid) else [])})
+    if st.session_state.get("weeks") not in options:
+        st.session_state.weeks = 4
+    weeks = st.segmented_control("Outage scenario", options, key="weeks", required=True, width="stretch",
+                                 format_func=lambda w: f"{w:g} wk")
 
 try:
     res, online = analyze(None if custom else nid, custom or None, weeks, None if custom else fid)
@@ -176,16 +190,21 @@ with st.sidebar:
         st.badge("Graph: Neo4j (Cypher)" if neo else "Graph: CSV fallback", color="violet" if neo else "gray")
     if ev["relevant"]:
         st.subheader("External signals")
-        alerts = lambda key: [x for x in res.get(key) or [] if isinstance(x, dict) and x.get("alert")]  # noqa: E731
-        weather, prices = alerts("weather"), alerts("prices")
+        items = lambda key: [x for x in res.get(key) or [] if isinstance(x, dict)]  # noqa: E731
+        weather = [w for w in items("weather") if w.get("alert")]
+        names = {n["id"]: n["name"] for n in (res.get("graph") or {}).get("nodes", [])}
         for w in weather:
             st.warning(f"**{w.get('name', w.get('supplier_id', ''))}:** {w['alert']}", icon="⛈️")
-        for p in prices:
-            st.warning(str(p["alert"]), icon="📈")
         if not weather:
             st.caption("No weather alert for the affected suppliers and plants (7-day forecast).")
-        if not prices:
-            st.caption("No price alert for the affected materials.")
+        for p in items("prices"):  # alerts highlighted, the rest as a plain line
+            if p.get("alert"):
+                st.warning(str(p["alert"]), icon="📈")
+            elif isinstance(p.get("price_eur_t"), (int, float)) and isinstance(p.get("change_pct"), (int, float)):
+                m = str(p.get("material", ""))
+                st.caption(f"📈 {names.get(m, short(m))} €{p['price_eur_t']:,.0f}/t, {p['change_pct']:+g}% (illustrative)")
+        if not items("prices"):
+            st.caption("No price data for the affected materials.")
 
 st.title("Supply Chain Risk Command Center")
 st.caption("⚠️ All companies, plants and figures are synthetic demo data. E-mails are drafts only, never sent.")
@@ -353,8 +372,19 @@ with st.container(border=True):
             s[0].metric("Lost margin, incl. inferred links", f"€{sens['with_inferred_margin_eur']:,}")
             s[1].metric("Lost margin, verified links only", f"€{sens['verified_only_margin_eur']:,}")
             s[2].metric("Depends on unverified links", f"€{sens.get('delta_margin_eur', 0):,}",
-                        f"{sens.get('delta_meters', 0):,} m", delta_color="off", delta_arrow="off")
-            st.caption("Inferred links: " + ", ".join(sens.get("inferred_edges", [])))
+                        f"{sens.get('delta_meters', 0):,} m of pipe", delta_color="off", delta_arrow="off")
+            names = {n["id"]: n["name"] for n in (res.get("graph") or {}).get("nodes", [])}
+            links = {}  # "S11->S02 M_PE100" -> {"Polyvest Petrochemicals → Baltic Compounds": ["PE100", ...]}
+            for x in sens.get("inferred_edges", []):
+                try:
+                    pair, mat = x.split(" ", 1)
+                    a_, b_ = pair.split("->")
+                    links.setdefault(f"{names.get(a_, a_)} → {names.get(b_, b_)}", []).append(short(mat))
+                except ValueError:
+                    links.setdefault(x, [])
+            if links:
+                st.caption("Inferred (unverified) links: " + "; ".join(
+                    f"{k}: {', '.join(v)}" if v else k for k, v in links.items()))
         else:
             st.json(sens, expanded=False)
 
