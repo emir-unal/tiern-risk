@@ -1,0 +1,27 @@
+# Demo script (3 minutes)
+
+Before going on stage: start the API (`uvicorn backend.api:app`) and the dashboard (`streamlit run app/app.py`), click through N1 once so the results are cached, then click **Trigger demo event** to reset. The dashboard also works if the API or OpenAI is down.
+
+Figures below come from the simulation on the synthetic data and may change if the data or `sim.py` changes. Check them in the app before the pitch.
+
+| Time | Click | Say |
+|---|---|---|
+| 0:00 | Title on screen | "A pipe maker sees its direct suppliers. The real risk sits two or three tiers further up, where nobody is looking." |
+| 0:20 | **Trigger demo event: polymer plant shutdown** | "A news item arrives: Polyvest shuts its Antwerp polyolefin site for about four weeks. The system recognises the company and the materials, PE100 and PP. We are not a direct customer of Polyvest." |
+| 0:40 | Click N2, N3, N4, then back to N1 | "A one-day port strike, a snow warning, an unrelated company: all filtered out as false alarms, with the reason shown." |
+| 0:55 | Scroll to the **Supply chain graph** | "Red is Polyvest, amber is everything it reaches: Tier-1 compounders, our plants in Hamm and Poznań, and the pipes they make. The dashed line Polyvest → Baltic Compounds is *inferred* from customs data, not confirmed. We show it differently on purpose." |
+| 1:20 | KPI cards, 4 weeks selected | "Hamm has 8 days of full PE100 cover. The first shortage hits on day 26. Without action we lose 182,356 m of pipe and €394,023 of margin." |
+| 1:40 | Switch to **8 weeks**, then **2 weeks**, then back to **4** | "Eight weeks: 663,256 m and €1.2 M margin. Two weeks: 22,156 m. The longer the outage, the faster this grows." |
+| 1:55 | **Impact: without vs with mitigation** chart | "With mitigation the 4-week loss drops to 19,024 m and €50,582 margin, for €64,954 of extra spot-buying cost." |
+| 2:10 | **Alternative suppliers** table | "Gulf Polymers and Iberia Resins can deliver within 9–10 days with no qualification. Adria, Egeus and AsiaPoly have capacity but need 30–45 days of qualification, so they won't help in time." |
+| 2:25 | **RFQ e-mail drafts**, edit one line, click **Copy** | "The system drafts the request for availability, price and delivery. A human reviews and sends it; nothing goes out automatically." |
+| 2:35 | Type in chat: *What if our main polymer granulate supplier cannot deliver for four weeks?* | "Answers are grounded in the graph and simulation, with the evidence listed." |
+| 2:45 | Open **Assumptions & confidence** | "Every assumption is written down, and inferred links are flagged." |
+| 2:50 | Back to top | "From reactive to proactive risk management." |
+
+## Pitch in 5 points
+1. **Problem:** companies see Tier-1 suppliers only, yet disruptions start at Tier-2/3 and arrive weeks later as empty silos.
+2. **Solution:** news → disrupted company → multi-tier graph → day-by-day stock and production simulation → ranked alternatives and RFQ drafts, in one screen.
+3. **Why the numbers are trustworthy:** the LLM only reads and writes text. Every figure comes from a deterministic simulation on the data, verified and inferred links are kept apart, and all assumptions are listed.
+4. **Privacy and offline:** runs fully without the internet or an LLM key (keyword fallback, local data), and e-mails are drafts only.
+5. **Business value:** about three weeks of warning before the first shortage, and in the 4-week case mitigation cuts lost margin from €394k to €51k.
