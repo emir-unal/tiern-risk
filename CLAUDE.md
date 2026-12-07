@@ -61,11 +61,11 @@ assumptions: [str] = ["All companies, plants and numbers are synthetic (gen_data
                       "Inferred (unverified) link used: S11 -> S02 M_PE100 share 40% (inferred: customs/shipping data)"]
 scenario_table: [ {weeks: float = 4, mitigation: bool = false, total_lost_meters: int = 182356, total_lost_margin_eur: int = 394023,
                    total_lost_revenue_eur: int = 1783937, mitigation_extra_cost_eur: int = 0,
-                   first_shortage_day: {"P_HAM/M_PE100": 26, ...}} ]    **[optional]** 6 rows: weeks 2/4/8 x mitigation false/true
+                   first_shortage_day: {"P_HAM/M_PE100": 26, ...}} ]    # 6 rows: weeks 2/4/8 x mitigation false/true; null if not relevant
 sensitivity: {weeks: float = 4.0, mitigation: false, with_inferred_meters: int = 182356, verified_only_meters: int = 112377,
               delta_meters: int = 69979, with_inferred_margin_eur: int = 394023, verified_only_margin_eur: int = 298791,
               delta_margin_eur: int = 95232, inferred_edges: [str] = ["S11->S02 M_PE100", "S11->S02 M_PP"]}
-              **[optional]** loss if inferred links are real vs. if only verified links exist
+              # loss (no mitigation) if inferred links are real vs. only verified links exist; null if not relevant
 weather: [ {supplier_id: str, name: str, alert: str, value: float, date: str} ]   **[optional]** affected suppliers only; [] if
          none/offline; same item shape as GET /weather. *(illustrative: {"S11","Polyvest Petrochemicals","heavy snow",25.0,"2026-12-09"})*
 prices:  [ {material: str, price_eur_t: float, change_pct: float, alert: str} ]   **[optional]** affected materials only; [] if none/offline
