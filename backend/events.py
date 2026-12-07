@@ -29,7 +29,7 @@ DISRUPTION = re.compile(
 ALL_CLEAR = re.compile(
     r"\b(resum\w*|restarted|restarts|restarting|drill\w*|exercise\w*|no plans|ends?\s+after|ended|back to normal"
     r"|wieder aufgenommen|läuft wieder|laufen wieder|übung\w*)\b", re.I)
-CLAUSES = re.compile(r"[.;!?]+\s*|\s+(?:but|however|while|aber|jedoch|während)\s+", re.I)
+CLAUSES = re.compile(r"[.;!?]+\s*|,?\s+(?:and|but|however|while|und|aber|jedoch|während)\s+", re.I)
 WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
          "twelve": 12, "fourteen": 14, "a": 1, "an": 1,
          "ein": 1, "eine": 1, "einen": 1, "einem": 1, "zwei": 2, "drei": 3, "vier": 4, "fünf": 5, "sechs": 6,
