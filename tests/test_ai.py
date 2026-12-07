@@ -429,6 +429,44 @@ class KeywordPhrasings(unittest.TestCase):
             with self.subTest(text):
                 self.assertFalse(events.extract_event(text)["relevant"])
 
+    ALL_CLEAR_NOISE = [
+        "Polyvest Petrochemicals launches a new brand for PE100 pipe grades",  # English "brand" is not a fire
+        "Polyvest Petrochemicals launches a new brand in Europe",
+        "Polyvest Petrochemicals completes fire safety drill at its Antwerp site",
+        "Polyvest Petrochemicals says it has no plans to stop expansion in Antwerp",
+        "Polyvest Petrochemicals resumes production after short stop",
+        "Polyvest Petrochemicals: Produktion nach Störung wieder aufgenommen",
+    ]
+
+    def test_all_clear_news_not_relevant(self):
+        for text in self.ALL_CLEAR_NOISE:
+            with self.subTest(text):
+                ev = events.extract_event(text)
+                self.assertFalse(ev["relevant"])
+                self.assertEqual((ev["company_id"], ev["weeks"]), (None, 0.0))
+
+    def test_new_disruption_next_to_all_clear_still_counts(self):
+        ev = events.extract_event("Polyvest Petrochemicals resumes PP production after short stop, "
+                                  "but a fire at the PE plant shuts it for three weeks")
+        self.assertEqual((ev["relevant"], ev["company_id"], ev["weeks"]), (True, "S11", 3.0))
+
+    def test_german_fire_and_standstill_with_words_between(self):
+        for text, weeks in (("Polyvest Petrochemicals: Anlage in Antwerpen steht für drei Wochen still", 3.0),
+                            ("Großbrand bei Polyvest Petrochemicals: Anlage zwei Wochen außer Betrieb", 2.0)):
+            with self.subTest(text):
+                ev = events.extract_event(text)
+                self.assertEqual((ev["relevant"], ev["company_id"], ev["weeks"]), (True, "S11", weeks))
+
+    def test_llm_result_gets_the_same_all_clear_guard(self):
+        reply = {"supplier": "Polyvest Petrochemicals", "duration_weeks": 4, "relevant": True, "confidence": 0.9,
+                 "event_type": "production_stop", "rationale": "x"}
+        with fake_llm(reply):
+            ev = events.extract_event("Polyvest Petrochemicals resumes production after short stop")
+            n1 = events.extract_event(NEWS["N1"])  # "restart expected in four weeks" is NOT an all-clear
+        self.assertFalse(ev["relevant"])
+        self.assertIn("all-clear", ev["rationale"])
+        self.assertEqual((n1["relevant"], n1["company_id"]), (True, "S11"))
+
     def test_duration_parser(self):
         cases = {"two weeks": 2, "a month": 52 / 12, "14 days": 2, "zwei Wochen": 2, "eine Woche": 1,
                  "1,5 Wochen": 1.5, "zehn Tage": 10 / 7, "no duration here": None}
