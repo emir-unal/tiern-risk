@@ -21,6 +21,65 @@ News event → LLM extracts company → Neo4j graph traces Tier-3→Tier-1→pla
 - REST (C): `POST /analyze {news_id|text, weeks?}` → `{event, graph, sim_no_mitigation, sim_mitigated, alternatives, emails, assumptions}`; `POST /simulate {supplier_id,weeks,mitigate}`; `POST /chat {question}`; `GET /graph?disrupted=S11`; `GET /health`; `GET /news`
 - `/analyze` lists: `alternatives[]` = `{supplier_id,name,material,spare_t_per_month,price_eur_t,lead_days,qualification_days,ready_in_days,needs_qualification,upstream_risk,rank}` sorted by ready_in_days then price (`upstream_risk` = the alternative is itself downstream of the disrupted supplier); `emails[]` = `{supplier_id,material,subject,body}` for the top 3 alternatives without upstream_risk; `assumptions[]` = str (fixed list + one line per inferred edge used). If `event.relevant` is false: `graph`/`sim_*` = null, lists empty.
 
+## CONTRACT (owner C; the exact reference for `/analyze` and `/chat`, it supersedes the one-liners above)
+`POST /analyze {"news_id":"N1"} | {"text":str}, "weeks"?: float` → JSON object. Example values are the real N1 response (4 weeks), except where marked *(illustrative)*.
+Fields marked **[optional]** are not served yet: the dashboard must handle them missing (`r.get(...)`). Never rename or remove a field without a CONTRACT commit.
+```
+event: {                                   # always present
+  relevant: bool = true                    # false -> graph, sim_* = null; lists = []; optional fields null/[]
+  company_id: str|null = "S11"   company_name: str = "Polyvest Petrochemicals"
+  materials: [str] = ["M_PE100","M_PP"]    weeks: float = 4.0 (0.0 if not relevant)
+  confidence: float = 0.5        rationale: str = "Keyword match (no LLM): supplier 'Polyvest Petrochemicals', ..."}
+graph: {nodes: [ {id: str = "S01", name: str = "Rhein Polymer Handel", type: "supplier"|"plant"|"product",
+                  tier: int|null = 1 (null for plant/product), lat: float|null = 50.94, lon: float|null = 6.96 (null for product),
+                  affected: bool = true} ],                                    # N1: 25 nodes (16 supplier, 2 plant, 7 product)
+        edges: [ {src: str = "S11", dst: str = "S02", material: str = "M_PE100", share: float|null = 0.4 (null on plant->product),
+                  verified: bool = false, affected: bool = true, evidence: str = "inferred: customs/shipping data"} ]}  # 41 edges
+sim_no_mitigation, sim_mitigated: {        # identical keys; straight from sim.simulate(company_id, weeks, mitigate)
+  disrupted: [str] = ["S11"]   weeks: float = 4.0   mitigation: bool = false | true
+  affected_paths: [ {plant: str = "P_HAM", material: str = "M_PE100", via: str = "S01" (Tier-1 supplier),
+                     share_lost: float = 0.595, onset_day: int = 14,
+                     chain: [str] = ["S11","S01","P_HAM"]  Tier-N -> plant, the chain carrying the largest share,
+                     verified: bool = true                 false if any link on any chain feeding this path is inferred} ]
+  inventory_coverage_days: {"P_HAM/M_PE100": float = 8.0, ...}            # full-coverage days, affected pairs only
+  first_shortage_day: {"P_HAM/M_PE100": int = 26, ...}                    # mitigated: {"P_HAM/M_PE100": 38}; missing key = no shortage
+  first_safety_stock_breach_day: {"P_HAM/M_PE100": int = 18, ...}
+  stock_t_by_day: {"P_HAM/M_PE100": [float] = [382.9, 382.9, ...]}       day 0..weeks*7+60, same keys as coverage (runway chart)
+  inferred_links_used: [str] = ["S11->S02 M_PE100", "S11->S02 M_PP"]      # inferred edges that carry loss in this scenario
+  affected_products: [ {product: str = "PE100-110", plant: str = "P_HAM", lost_meters: int = 94239,
+                        lost_margin_eur: int = 197902, lost_revenue_eur: int = 867001} ]   # sorted by lost margin, desc
+  total_lost_meters: int = 182356 (mitigated 19024)   total_lost_margin_eur: int = 394023 (50582)
+  total_lost_revenue_eur: int = 1783937 (229857)      mitigation_extra_cost_eur: int = 0 (64954)
+  mitigation_volumes_t: {"M_PE100<-S08": int = 307, ...}                  # {} without mitigation
+}
+alternatives: [ {supplier_id: str = "S08", name: str = "Gulf Polymers Trading", material: str = "M_PP",
+                 spare_t_per_month: float = 200.0, price_eur_t: float = 1150.0, lead_days: int = 9, qualification_days: int = 0,
+                 ready_in_days: int = 9, needs_qualification: bool = false, upstream_risk: bool = false, rank: int = 1} ]  # 8 rows
+emails: [ {supplier_id: str = "S08", material: str = "M_PP", subject: str = "RFQ: PP copolymer granulate, ...", body: str,
+           materials: [str] = ["M_PP","M_PE100"]  **[optional]** once drafts are merged per supplier; `material` stays} ]  # 3 drafts, never sent
+assumptions: [str] = ["All companies, plants and numbers are synthetic (gen_data.py).", ...,
+                      "Inferred (unverified) link used: S11 -> S02 M_PE100 share 40% (inferred: customs/shipping data)"]
+scenario_table: [ {weeks: float = 4, mitigation: bool = false, total_lost_meters: int = 182356, total_lost_margin_eur: int = 394023,
+                   total_lost_revenue_eur: int = 1783937, mitigation_extra_cost_eur: int = 0,
+                   first_shortage_day: {"P_HAM/M_PE100": 26, ...}} ]    # 6 rows: weeks 2/4/8 x mitigation false/true; null if not relevant
+sensitivity: {weeks: float = 4.0, mitigation: false, with_inferred_meters: int = 182356, verified_only_meters: int = 112377,
+              delta_meters: int = 69979, with_inferred_margin_eur: int = 394023, verified_only_margin_eur: int = 298791,
+              delta_margin_eur: int = 95232, inferred_edges: [str] = ["S11->S02 M_PE100", "S11->S02 M_PP"]}
+              # loss (no mitigation) if inferred links are real vs. only verified links exist; null if not relevant
+weather: [ {supplier_id: str, name: str, alert: str, value: float, date: str} ]   always present: affected suppliers only; [] if
+         no module yet/none/error/offline/>4 s; same item shape as GET /weather. *(illustrative: {"S11","Polyvest Petrochemicals","heavy snow",25.0,"2026-12-09"})*
+prices:  [ {material: str, price_eur_t: float, change_pct: float, alert: str} ]   always present: affected materials only; [] if no module yet/none/error/offline/>4 s
+         *(illustrative: {"M_PE100", 1265.0, 5.4, "PE100 +5.4% in 4 weeks"})*
+```
+Sources of the optional fields (A, proposed, A confirms): `weather.get_risk(lat:float, lon:float)->[{"alert":str,"value":float,"date":str}]`,
+called per affected supplier (C adds supplier_id/name); `prices.price_alerts()->[{"material","price_eur_t","change_pct","alert"}]`.
+C calls both only if the module exists, in a thread pool with try/except and a 4 s budget: they can never break `/analyze`.
+Errors: unknown `news_id` → 404; neither `news_id` nor `text` → 422. `POST /simulate` unknown `supplier_id` → 404.
+
+`POST /chat {"question": str}` → `{"answer": str, "evidence": [str]}` = `chat.answer(question:str)` (A). Answer only from graph/sim/CSV
+results; anything else → say "unknown". `evidence` = where each figure came from, e.g. `["sim.simulate('S11', 4, mitigate=False)",
+"PE100-110 @ P_HAM: 94,239 m lost"]`. Never raises: on LLM error/timeout return a grounded template answer.
+
 ## Rules
 - Python 3.11+, no extra frameworks beyond requirements.txt. Secrets only via env (`.env`, never commit): `OPENAI_API_KEY`, `NEO4J_URI`, `NEO4J_USER`, `NEO4J_PASSWORD`.
 - All data is synthetic/fictional; say so in the UI. Never invent numbers: every figure shown must come from `sim.simulate` or the CSVs.
