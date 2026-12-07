@@ -3,6 +3,7 @@ Run from the repo root: .venv/bin/python -m unittest -v   (pytest also collects 
 """
 import json
 import os
+import re
 import time
 import unittest
 
@@ -13,7 +14,7 @@ import sim  # noqa: E402
 from backend import api  # noqa: E402
 
 KEYS = {"event", "graph", "sim_no_mitigation", "sim_mitigated", "alternatives", "emails", "assumptions",
-        "scenario_table", "sensitivity", "weather", "prices"}
+        "scenario_table", "sensitivity", "weather", "prices", "recommendation"}
 EVENT_KEYS = {"relevant", "company_id", "company_name", "materials", "weeks", "confidence", "rationale"}
 
 
@@ -84,6 +85,20 @@ class N1Polyvest(unittest.TestCase):
         self.assertEqual(s["inferred_edges"], self.r["sim_no_mitigation"]["inferred_links_used"])
         self.assertGreater(s["delta_margin_eur"], 0)  # part of the N1 loss rests on the inferred Baltic link
 
+    def test_recommendation_uses_only_sim_and_alternative_figures(self):
+        rec, no, mit = self.r["recommendation"], self.r["sim_no_mitigation"], self.r["sim_mitigated"]
+        self.assertTrue(rec.startswith("Order from Gulf Polymers Trading (S08): 307 t PE100 + 201 t PP, ready in 9 days"))
+        for n in (no["total_lost_margin_eur"], mit["total_lost_margin_eur"], mit["mitigation_extra_cost_eur"],
+                  no["total_lost_margin_eur"] - mit["total_lost_margin_eur"]):
+            self.assertIn(f"€{n:,}", rec)
+        nums = set(re.findall(r"(?<![\w])\d+(?:,\d{3})*", rec))  # standalone figures, not ids like S08 or PE100
+        known = {f"{v:,}" for v in mit["mitigation_volumes_t"].values()} | \
+                {str(a["ready_in_days"]) for a in self.r["alternatives"]} | \
+                {str(d) for d in mit["first_shortage_day"].values()} | \
+                {f"{n:,}" for n in (no["total_lost_margin_eur"], mit["total_lost_margin_eur"], mit["mitigation_extra_cost_eur"],
+                                    no["total_lost_margin_eur"] - mit["total_lost_margin_eur"])}
+        self.assertLessEqual(nums, known)
+
     def test_weeks_override(self):
         two, eight = analyze(news_id="N1", weeks=2), analyze(news_id="N1", weeks=8)
         self.assertLess(two["sim_no_mitigation"]["total_lost_meters"], eight["sim_no_mitigation"]["total_lost_meters"])
@@ -101,6 +116,7 @@ class NoFalseAlarms(unittest.TestCase):
                 self.assertIsNone(r["graph"])
                 self.assertIsNone(r["scenario_table"])
                 self.assertIsNone(r["sensitivity"])
+                self.assertIsNone(r["recommendation"])
                 self.assertEqual((r["weather"], r["prices"]), ([], []))
                 self.assertEqual((r["alternatives"], r["emails"]), ([], []))
                 self.assertTrue(r["event"]["rationale"])

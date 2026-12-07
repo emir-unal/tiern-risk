@@ -71,6 +71,11 @@ weather: [ {supplier_id: str, name: str, alert: str, value: float, date: str} ] 
          no module yet/none/error/offline/>4 s; same item shape as GET /weather. *(illustrative: {"S11","Polyvest Petrochemicals","heavy snow",25.0,"2026-12-09"})*
 prices:  [ {material: str, price_eur_t: float, change_pct: float, alert: str} ]   always present: affected materials only; [] if no module yet/none/error/offline/>4 s
          *(illustrative: {"M_PE100", 1265.0, 5.4, "PE100 +5.4% in 4 weeks"})*
+recommendation: str|null = "Order from Gulf Polymers Trading (S08): 307 t PE100 + 201 t PP, ready in 9 days; Iberia Resins (S09):
+                242 t PE100 + 54 t PP, ready in 10 days. This cuts the lost margin from €394,023 to €50,582 (€343,441 avoided)
+                for €64,954 extra purchasing cost; remaining shortage from P_HAM/M_PE100 day 38."
+                # no LLM: tons = sim_mitigated.mitigation_volumes_t, days = alternatives.ready_in_days, € = sim totals;
+                # suppliers by ready day; flags "(needs qualification)" / "(upstream risk ...)"; null if not relevant
 ```
 Sources of the optional fields (A): `weather.site_alerts(lat:float, lon:float)->[{"alert":str,"value":float,"date":str}]`,
 called per affected supplier (C adds supplier_id/name); `prices.price_alerts()->[{"material","price_eur_t","change_pct","alert"}]`.
