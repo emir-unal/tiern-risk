@@ -54,6 +54,33 @@ class CSVPath(unittest.TestCase):
         self.assertTrue(mats["M_PE100"]["affected"] and mats["M_PP"]["affected"])
         self.assertEqual({e["dst"] for e in g["edges"] if e["src"] in mats}, {p["id"] for p in graph.PRODUCTS})
 
+    def test_components_have_their_own_category(self):
+        g = graph.get_graph([], materials=True)
+        cat = {n["id"]: n["category"] for n in g["nodes"] if n["type"] == "material"}
+        self.assertEqual(cat["M_PACK"], "component")
+        self.assertEqual(cat["M_PE100"], "polymer")
+
+    def test_trace_product_to_every_tier(self):
+        t = graph.trace("PE100-110")
+        self.assertEqual((t["plant"], t["plant_name"]), ("P_HAM", "Werk Hamm"))
+        mats = {m["material"]: m for m in t["materials"]}
+        self.assertEqual(set(mats), set(graph.BOM["PE100-110"]))  # bom.csv
+        self.assertEqual(mats["M_PACK"]["category"], "component")
+        self.assertEqual(mats["M_PE100"]["kg_per_m"], graph.KG_PER_M[("PE100-110", "M_PE100")])
+        links = mats["M_PE100"]["links"]
+        direct = {x["src"] for x in links if x["depth"] == 1}
+        plant_edges = {e["src"] for e in graph.EDGES if e["dst"] == "P_HAM" and e["material"] == "M_PE100"}
+        self.assertEqual(direct, plant_edges)  # depth 1 = every direct supplier of the plant
+        self.assertTrue(all(x["dst"] == "P_HAM" for x in links if x["depth"] == 1))
+        self.assertEqual({x["tier"] for x in links}, {1, 2, 3})
+        self.assertIn(("S11", "S02", False), {(x["src"], x["dst"], x["verified"]) for x in links})  # inferred link
+        self.assertIn(("S17", "S16", "M_ETH"), {(x["src"], x["dst"], x["material"]) for x in links})  # raw input
+        for x in links:  # every link is a row of supply_edges.csv
+            e = next(e for e in graph.EDGES if (e["src"], e["dst"], e["material"]) == (x["src"], x["dst"], x["material"]))
+            self.assertEqual((x["share"], x["verified"]), (float(e["share"]), e["verified"] == "1"))
+        with self.assertRaises(KeyError):
+            graph.trace("NOPE")
+
     def test_unreachable_neo4j_falls_back_fast(self):
         env = {"NEO4J_URI": "neo4j://127.0.0.1:1", "NEO4J_USER": "neo4j", "NEO4J_PASSWORD": "x"}
         with mock.patch.dict(os.environ, env), mock.patch.dict(graph._neo, {"driver": None, "down_until": 0.0}):

@@ -146,13 +146,16 @@ def _optional(module: str, fn: str):
         return None
 
 
-def extras(g: dict, materials: set[str]) -> tuple[list, list]:
-    """weather alerts for affected suppliers and plants, price alerts for affected materials. [] for any source that
-    is missing, raises, returns junk or is slower than EXT_TIMEOUT: they can never break /analyze."""
+def extras(g: dict, materials: set[str]) -> tuple[list, list, list]:
+    """weather alerts for affected suppliers and plants, price alerts for affected materials, World Bank cost drivers of
+    affected materials. [] for any source that is missing, raises, returns junk or is slower than EXT_TIMEOUT:
+    they can never break /analyze."""
     site_alerts, price_alerts = _optional("weather", "site_alerts"), _optional("prices", "price_alerts")
+    market_indicators = _optional("prices", "market_indicators")
     sites = [n for n in g["nodes"] if n["type"] in ("supplier", "plant") and n["affected"] and n["lat"] is not None]
     wf = [(n, EXT_POOL.submit(site_alerts, n["lat"], n["lon"])) for n in sites] if site_alerts else []
     pf = EXT_POOL.submit(price_alerts) if price_alerts else None
+    mf = EXT_POOL.submit(market_indicators) if market_indicators else None
     deadline = time.monotonic() + EXT_TIMEOUT
 
     def result(f):
@@ -162,7 +165,8 @@ def extras(g: dict, materials: set[str]) -> tuple[list, list]:
             return []
     weather = [{**a, "supplier_id": n["id"], "name": n["name"]} for n, f in wf for a in result(f)]
     prices = [p for p in result(pf) if p.get("material") in materials] if pf else []
-    return weather, prices
+    market = [m for m in result(mf) if materials & set(m.get("drives") or [])] if mf else []
+    return weather, prices, market
 
 
 def analyze(news_id: str | None = None, text: str | None = None, weeks: float | None = None,
@@ -178,7 +182,7 @@ def analyze(news_id: str | None = None, text: str | None = None, weeks: float | 
         ev = events.keyword_event(text)
     out = {"event": ev, "graph": None, "sim_no_mitigation": None, "sim_mitigated": None,
            "alternatives": [], "emails": [], "assumptions": ASSUMPTIONS, "scenario_table": None, "sensitivity": None,
-           "weather": [], "prices": [], "recommendation": None}
+           "weather": [], "prices": [], "market": [], "recommendation": None}
     sid = ev["company_id"]
     if not ev["relevant"] or sid not in SUPPLIERS:
         return out
@@ -200,7 +204,7 @@ def analyze(news_id: str | None = None, text: str | None = None, weeks: float | 
     with ThreadPoolExecutor(3) as pool:  # mail_draft may call an LLM: draft the e-mails in parallel
         drafts = pool.map(lambda s: mail_draft.draft_email(s, ",".join(top[s]), w, {"event": ev}), top)
         emails = [{"supplier_id": s, "material": top[s][0], "materials": top[s], **d} for s, d in zip(top, drafts)]
-    weather, prices = extras(g, mats)
+    weather, prices, market = extras(g, mats)
     inferred = [f"Inferred (unverified) link used: {_name(e['src'])} -> {_name(e['dst'])}, {_name(e['material'])}, "
                 f"share {e['share']:.0%} ({e.get('evidence', 'no evidence')})"
                 for e in g["edges"] if e["affected"] and not e["verified"]]
@@ -208,7 +212,7 @@ def analyze(news_id: str | None = None, text: str | None = None, weeks: float | 
     out.update(event=ev, graph=g, sim_no_mitigation=no_mit, sim_mitigated=mit, recommendation=recommendation(no_mit, mit, alts),
                alternatives=alts, emails=emails, assumptions=ASSUMPTIONS + capped + inferred,
                scenario_table=sim.scenario_table(sid, DATA), sensitivity=sim.sensitivity(sid, w, DATA),
-               weather=weather, prices=prices)
+               weather=weather, prices=prices, market=market)
     return out
 
 
@@ -276,3 +280,11 @@ def chat_endpoint(req: ChatReq):
 @app.get("/graph")
 def graph_endpoint(disrupted: str = "", materials: bool = False):
     return graph.get_graph([s for s in disrupted.split(",") if s], materials=materials)
+
+
+@app.get("/trace")
+def trace_endpoint(product: str):
+    try:
+        return graph.trace(product)
+    except KeyError:
+        raise HTTPException(404, f"unknown product {product}") from None

@@ -1,6 +1,7 @@
 """Package A (events, mail drafts, chat, weather, prices). Runs with NO API key and NO internet:
 the LLM and Open-Meteo are replaced by fakes. Run from the repo root: python -m pytest tests/test_ai.py -q
 """
+import csv
 import json
 import os
 import re
@@ -391,12 +392,58 @@ class Prices(unittest.TestCase):
         self.assertFalse(a["M_PP"]["alert"])
         self.assertTrue(0 < a["M_PP"]["change_pct"] < prices.ALERT_PCT)
 
+    def test_worldbank_snapshot_and_indicators(self):
+        from backend import prices
+        with open(prices.WB_CSV) as f:
+            rows = list(csv.DictReader(f))
+        self.assertEqual({r["commodity"] for r in rows}, set(prices.DRIVERS))
+        self.assertTrue(all("World Bank" in r["source"] for r in rows))
+        m = {x["commodity"]: x for x in prices.market_indicators()}
+        for name, rs in ((n, [r for r in rows if r["commodity"] == n]) for n in m):
+            v = [float(r["value"]) for r in sorted(rs, key=lambda r: r["month"])]
+            self.assertEqual((m[name]["price"], m[name]["month"]), (v[-1], max(r["month"] for r in rs)))
+            self.assertEqual(m[name]["change_3m_pct"], round((v[-1] - v[-4]) / v[-4] * 100, 1))
+            self.assertEqual(m[name]["change_12m_pct"], round((v[-1] - v[-13]) / v[-13] * 100, 1))
+            self.assertEqual(bool(m[name]["alert"]), abs(m[name]["change_3m_pct"]) >= 10 or abs(m[name]["change_12m_pct"]) >= 20)
+        self.assertIn("M_PE100", m["Crude oil, Brent"]["drives"])
+
+    def test_worldbank_xlsx_parser(self):
+        import tempfile
+        import zipfile
+        from backend import prices
+        def cell(ref, i): return f'<c r="{ref}" t="s"><v>{i}</v></c>'
+        strings = ["Crude oil, Brent", "($/bbl)", "Natural gas, Europe", "($/mmbtu)", "Cocoa", "2026M10", "2026M11"]
+        rows = [(cell("C1", 0) + cell("D1", 4) + cell("I1", 2)), (cell("C2", 1) + cell("I2", 3))]
+        rows += [cell(f"A{n}", s) + f'<c r="C{n}"><v>{b}</v></c><c r="I{n}"><v>{g}</v></c>'
+                 for n, s, b, g in ((3, 5, 90.5, 20.0), (4, 6, 95.3, 28.37))]
+        ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+        rel = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "cmo.xlsx")
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("xl/sharedStrings.xml", f"<sst {ns}>" + "".join(f"<si><t>{s}</t></si>" for s in strings) + "</sst>")
+                z.writestr("xl/workbook.xml", f'<workbook {ns} {rel}><sheets><sheet name="Annual Prices" r:id="rId1"/>'
+                                              f'<sheet name="Monthly Prices" r:id="rId2"/></sheets></workbook>')
+                z.writestr("xl/_rels/workbook.xml.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                           '<Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="worksheets/sheet2.xml"/></Relationships>')
+                z.writestr("xl/worksheets/sheet1.xml", f"<worksheet {ns}><sheetData/></worksheet>")
+                z.writestr("xl/worksheets/sheet2.xml", f"<worksheet {ns}><sheetData>"
+                           + "".join(f"<row>{r}</row>" for r in rows) + "</sheetData></worksheet>")
+            out = os.path.join(d, "wb.csv")
+            with mock.patch.object(prices, "WB_CSV", out):
+                self.assertEqual(prices.refresh_worldbank(path), 2)
+                with open(out) as f:
+                    got = [(r["month"], r["commodity"], r["unit"], r["value"]) for r in csv.DictReader(f)]
+        self.assertEqual(got, [("2026-10", "Crude oil, Brent", "$/bbl", "90.5"), ("2026-10", "Natural gas, Europe", "$/mmbtu", "20.0"),
+                               ("2026-11", "Crude oil, Brent", "$/bbl", "95.3"), ("2026-11", "Natural gas, Europe", "$/mmbtu", "28.37")])
+
     def test_n1_analyze_shows_pe100_price_alert(self):
         from backend import api, weather
         with mock.patch.object(weather.requests, "get", side_effect=weather.requests.ConnectionError("offline")),                 mock.patch.object(weather, "CACHE_FILE", os.path.join(os.path.dirname(__file__), "_no_cache.json")):
             r = api.analyze("N1")
         self.assertEqual([(p["material"], bool(p["alert"])) for p in r["prices"]], [("M_PE100", True), ("M_PP", False)])
         self.assertEqual(r["weather"], [])  # offline, no cache
+        self.assertEqual([m["commodity"] for m in r["market"]], ["Crude oil, Brent"])  # drives PE100/PP; gas drives PVC
 
 
 class KeywordPhrasings(unittest.TestCase):
@@ -420,6 +467,10 @@ class KeywordPhrasings(unittest.TestCase):
         ("Export ban on Polyvest Petrochemicals products after a trade dispute, six weeks", "S11", 6),
         ("Embargo: Baltic Refinery cannot ship ethylene for three weeks", "S17", 3),
         ("Exportverbot für Rhine Crackers, Lieferungen ruhen vier Wochen", "S16", 4),
+        ("War in the region disrupts Polyvest Petrochemicals deliveries for six weeks", "S11", 6),
+        ("Armed conflict near Baltic Refinery: no ethylene shipments for three weeks", "S17", 3),
+        ("Trade war: EU blocks Baltic Refinery ethylene exports for a month", "S17", 4.33),
+        ("Unruhen in Danzig: Baltic Refinery liefert zwei Wochen nicht", "S17", 2),
     ]
     NOISE = [
         "Polyvesta Foods recalls yoghurt for two weeks after fire",  # look-alike name
@@ -429,6 +480,7 @@ class KeywordPhrasings(unittest.TestCase):
         "Polyvest still produces normally despite rumours",  # English 'still' is not a standstill
         "Streik bei Polyvest Petrochemicals nach drei Tagen beendet",  # under one week
         "New EU sanctions target steel imports for six weeks",  # no supplier of ours
+        "Polyvest Petrochemicals wins a price war in Benelux",  # "price war" is not a disruption
     ]
 
     def test_relevant_phrasings(self):
@@ -453,7 +505,28 @@ class KeywordPhrasings(unittest.TestCase):
         "Polyvest Petrochemicals: Produktion nach Störung wieder aufgenommen",
         "EU lifts sanctions on Polyvest Petrochemicals",
         "Embargo gegen Polyvest Petrochemicals aufgehoben",
+        "Polyvest Petrochemicals: no disruption expected from new tariffs",
+        "Strike at Baltic Refinery resolved after talks",
     ]
+
+    def test_materials_named_in_the_text(self):
+        cases = {  # text -> materials; only materials the supplier delivers count, none named = all it delivers
+            "Fire at Polyvest Petrochemicals PP line, outage three weeks": ["M_PP"],
+            "Polyvest Petrochemicals: PE100 plant shut for two weeks": ["M_PE100"],
+            "Polyvest Petrochemicals halts its polyolefin site for a month": ["M_PE100", "M_PP"],
+            "Polyvest Petrochemicals halts production for a month": ["M_PE100", "M_PP"],
+            "Polyvest Petrochemicals PVC plant shut for two weeks": ["M_PE100", "M_PP"],  # it delivers no PVC
+        }
+        for text, mats in cases.items():
+            with self.subTest(text):
+                ev = events.extract_event(text)
+                self.assertEqual(ev["materials"], mats)
+                self.assertIn("materials", ev["rationale"])
+        self.assertIn("whole site", events.extract_event("Fire at Polyvest Petrochemicals PP line, 3 weeks")["rationale"])
+
+    def test_llm_material_field_is_used(self):
+        with fake_llm(dict(ExtractEventLLM.N1_LLM, material="polypropylene")):
+            self.assertEqual(events.extract_event(NEWS["N1"])["materials"], ["M_PP"])
 
     def test_all_clear_news_not_relevant(self):
         for text in self.ALL_CLEAR_NOISE:

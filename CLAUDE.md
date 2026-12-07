@@ -17,7 +17,7 @@ News event → LLM extracts company → Neo4j graph traces Tier-3→Tier-1→pla
 - `sim.simulate(supplier_id,weeks,mitigate=True)->dict`: see sim.py docstring (already implemented). Adds `stock_t_by_day: {"P_x/M_y": [float]}` (affected plant/material pairs, day 0..horizon) for the runway chart (C).
 - `mail_draft.draft_email(supplier_id:str,material_id:str,weeks:float,context:dict)->{"subject":str,"body":str}`
 - `chat.answer(question:str)->{"answer":str,"evidence":[str]}` (grounded in graph/sim results; say "unknown" if not in data)
-- REST (C): `POST /analyze {news_id|feed_id|text, weeks?}` → `{event, graph, sim_no_mitigation, sim_mitigated, alternatives, emails, assumptions, ...}` (full shape in CONTRACT below); `POST /simulate {supplier_id,weeks,mitigate}`; `POST /chat {question}`; `GET /graph?disrupted=S11`; `GET /health`; `GET /news`; `GET /feed`
+- REST (C): `POST /analyze {news_id|feed_id|text, weeks?}` → `{event, graph, sim_no_mitigation, sim_mitigated, alternatives, emails, assumptions, ...}` (full shape in CONTRACT below); `POST /simulate {supplier_id,weeks,mitigate}`; `POST /chat {question}`; `GET /graph?disrupted=S11`; `GET /trace?product=PE100-110`; `GET /health`; `GET /news`; `GET /feed`
 - `/analyze` lists: `alternatives[]` = `{supplier_id,name,material,spare_t_per_month,price_eur_t,lead_days,qualification_days,ready_in_days,needs_qualification,upstream_risk,rank}` sorted by ready_in_days then price (`upstream_risk` = the alternative is itself downstream of the disrupted supplier); `emails[]` = `{supplier_id,material,materials,subject,body}`, one per supplier for the top 3 suppliers without upstream_risk, listing all their materials; `assumptions[]` = str (fixed list + one line per inferred edge used). If `event.relevant` is false: `graph`/`sim_*` = null, lists empty.
 
 ## CONTRACT (owner C; the exact reference for `/analyze` and `/chat`, it supersedes the one-liners above)
@@ -29,11 +29,13 @@ event: {                                   # always present
   relevant: bool = true                    # false -> graph, sim_* = null; lists = []; optional fields null/[]
   company_id: str|null = "S11"   company_name: str = "Polyvest Petrochemicals"
   location: str|null = "Antwerp"           # site named in the text (LLM), else the supplier's city (suppliers.csv); null if not relevant
-  materials: [str] = ["M_PE100","M_PP"]    weeks: float = 4.0 (0.0 if not relevant; an extracted duration over 52 is capped to 52, said in rationale + assumptions)
+  materials: [str] = ["M_PE100","M_PP"]    # those the text names (else all the supplier delivers); the sim still stops the whole site
+  weeks: float = 4.0 (0.0 if not relevant; an extracted duration over 52 is capped to 52, said in rationale + assumptions)
   confidence: float = 0.5        rationale: str = "Keyword match (no LLM): supplier 'Polyvest Petrochemicals', ..."}
 graph: {nodes: [ {id: str = "S01", name: str = "Rhein Polymer Handel", type: "supplier"|"plant"|"material"|"product",
                   tier: int|null = 1 (null for plant/material/product), lat: float|null = 50.94,
-                  lon: float|null = 6.96 (null for material/product), affected: bool = true} ],
+                  lon: float|null = 6.96 (null for material/product), affected: bool = true,
+                  category: str = "polymer" (material nodes only: polymer|additive|filler|component|raw, materials.csv)} ],
                   # N1: 32 nodes (16 supplier, 2 plant, 7 material, 7 product); material affected = short at a plant using it
         edges: [ {src: str = "S11", dst: str = "S02", material: str = "M_PE100",
                   share: float|null = 0.4 (null on plant->product and material->product),
@@ -82,6 +84,11 @@ weather: [ {supplier_id: str, name: str, alert: str, value: float, date: str, so
          no module yet/none/error/offline/>4 s; item = a weather.site_alerts item + supplier_id, name. *(illustrative: {"S11","Polyvest Petrochemicals","heavy snow",25.0,"2026-12-09"})*
 prices:  [ {material: str, price_eur_t: float, change_pct: float, alert: str} ]   always present: affected materials only; [] if no module yet/none/error/offline/>4 s
          *(illustrative: {"M_PE100", 1265.0, 5.4, "PE100 +5.4% in 4 weeks"})*
+market:  [ {commodity: str = "Crude oil, Brent", unit: str = "$/bbl", month: str = "2026-11", price: float = 95.3,
+            change_3m_pct: float|null = 4.8, change_12m_pct: float|null = 49.8, alert: str = "Crude oil, Brent +49.8% in 12 months",
+            drives: [str] = ["M_NAPH","M_ETH","M_PE100","M_PP"], why: str, source: str = "World Bank Commodity Price Data (Pink Sheet), monthly"} ]
+         # always present: REAL World Bank prices of the cost drivers of affected materials (drives ∩ affected); alert if
+         # |3 m| >= 10 % or |12 m| >= 20 %, else ""; [] if not relevant/none/error/>4 s. Snapshot data/worldbank_prices.csv
 recommendation: str|null = "Order from Gulf Polymers Trading (S08): 297 t PE100 + 195 t PP, ready in 9 days; Iberia Resins (S09):
                 233 t PE100 + 52 t PP, ready in 10 days. This cuts the lost margin from €365,367 to €39,725 (€325,642 avoided)
                 for €62,754 extra purchasing cost; remaining shortage: Werk Hamm PE100 granulate from day 38."
@@ -93,8 +100,8 @@ recommendation: str|null = "Order from Gulf Polymers Trading (S08): 297 t PE100 
                 # is breached, the top-up order and its cost (or "watch stock levels" when no alternative exists)
 ```
 Sources of the optional fields (A): `weather.site_alerts(lat:float, lon:float)->[{"alert":str,"value":float,"date":str}]`,
-called per affected supplier and plant (C adds supplier_id = the site id, name); `prices.price_alerts()->[{"material","price_eur_t","change_pct","alert"}]`.
-C calls both only if the module exists, in a thread pool with try/except and a 4 s budget: they can never break `/analyze`.
+called per affected supplier and plant (C adds supplier_id = the site id, name); `prices.price_alerts()->[{"material","price_eur_t","change_pct","alert"}]`, `prices.market_indicators()->[market item]`
+(refresh the snapshot: `python3 -m backend.prices`). C calls them only if the module exists, in a thread pool with try/except and a 4 s budget: they can never break `/analyze`.
 Errors: unknown `news_id` or `feed_id` → 404; none of `news_id`, `feed_id`, non-blank `text` → 422; `weeks` not in (0, 52] (or NaN) → 422 (also `/simulate`); any other failure in `/analyze` → 500 `"analyze failed: <Exception>: <msg>"`. `POST /simulate` unknown `supplier_id` → 404.
 
 `GET /feed` → `news_feed.scan_feed()` (A): every item of `data/news_feed.json` (12, synthetic) through `events.extract_event`, plus with `NEWS_LIVE=1`
@@ -104,6 +111,11 @@ then served from memory (no LLM calls on refresh). Item: `{id: "F01", date: "202
 supplier_id: str|null = "S16", material: str|null = "M_PE100,M_PP" (comma-separated), weeks: float = 6.0, confidence: float,
 method: "llm"|"keyword", rationale: str}`. Analyse one with `POST /analyze {"feed_id": "F01"}`. `GET /news` is unchanged: the 4
 demo items of `data/news_events.json` `{id, date, source, headline, body}` for the dashboard's news list.
+
+`GET /trace?product=PE100-110` → `graph.trace(product_id)` (B), unknown product → 404: `{product, name, plant, plant_name,
+materials: [{material, name, category, kg_per_m (bom.csv), links: [{src, src_name, tier, dst, dst_name, material, material_name,
+share, verified, evidence, depth}]}]}`: every supplier chain behind each material, depth-first, depth 1 = delivers to the plant
+(same input rule as sim.py: links of the same material, else the node's raw-material inputs).
 
 `POST /chat {"question": str}` → `{"answer": str, "evidence": [str]}` = `chat.answer(question:str)` (A). Answer only from graph/sim/CSV
 results; anything else → say "unknown". `evidence` = where each figure came from, e.g. `["sim.simulate('S11', 4, mitigate=False)",

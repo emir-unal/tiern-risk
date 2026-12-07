@@ -5,7 +5,7 @@ M_PVC,PVC-U resin compound,t,polymer,0
 M_MB,Carbon black masterbatch,t,additive,0
 M_STAB,Heat stabiliser,t,additive,0
 M_CACO3,Calcium carbonate filler,t,filler,0
-M_PACK,Packaging film & caps,t,packaging,0
+M_PACK,Packaging film & caps,t,component,0
 M_ETH,Ethylene,t,raw,0
 M_NAPH,Naphtha,t,raw,0
 M_CL2,Chlorine,t,raw,0

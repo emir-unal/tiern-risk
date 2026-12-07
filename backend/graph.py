@@ -24,8 +24,10 @@ PLANTS = {r["id"]: r for r in _rd("plants.csv")}
 PRODUCTS = _rd("products.csv")
 EDGES = _rd("supply_edges.csv")
 BOM = defaultdict(list)
+KG_PER_M = {}
 for r in _rd("bom.csv"):
     BOM[r["product"]].append(r["material"])
+    KG_PER_M[(r["product"], r["material"])] = float(r["kg_per_m"])
 MATERIALS = {r["id"]: r for r in _rd("materials.csv")}
 RAW = {m for m, r in MATERIALS.items() if r["category"] == "raw"}
 IN_MATS = defaultdict(set)
@@ -126,8 +128,41 @@ def get_graph(disrupted: list[str], materials: bool = False) -> dict:
         for m in BOM[p["id"]] if materials else []:
             short = m in hit[p["plant"]]
             n = nodes.setdefault(m, {"id": m, "name": MATERIALS[m]["name"], "type": "material", "tier": None,
-                                     "lat": None, "lon": None, "affected": False})
+                                     "lat": None, "lon": None, "affected": False,
+                                     "category": MATERIALS[m]["category"]})
             n["affected"] |= short
             edges.append({"src": m, "dst": p["id"], "material": m, "share": None,
                           "verified": True, "affected": short, "evidence": "bill of materials"})
     return {"nodes": list(nodes.values()), "edges": edges, "source": "csv" if keys is None else "neo4j"}
+
+
+def trace(product_id: str) -> dict:
+    """Finished product -> its bill of materials -> the plant -> every supplier chain behind each material.
+    Same input rule as sim.py: a node is fed by links of the same material, else by its raw-material inputs.
+    -> {"product", "name", "plant", "plant_name", "materials": [{"material", "name", "category", "kg_per_m",
+        "links": [{"src", "src_name", "tier", "dst", "dst_name", "material", "material_name", "share", "verified",
+                   "evidence", "depth"}]}]}; links in depth-first order, depth 1 = delivers to the plant."""
+    p = next((x for x in PRODUCTS if x["id"] == product_id), None)
+    if p is None:
+        raise KeyError(product_id)
+    incoming = defaultdict(list)
+    for e in EDGES:
+        incoming[e["dst"]].append(e)
+    name = lambda n: (SUPPLIERS.get(n) or PLANTS.get(n) or {}).get("name", n)  # noqa: E731
+
+    def links(node, mat, depth, seen):
+        feed = [e for e in incoming[node] if e["material"] == mat] or [e for e in incoming[node] if e["material"] in RAW]
+        out = []
+        for e in feed:
+            if e["src"] in seen:
+                continue
+            out.append({"src": e["src"], "src_name": name(e["src"]), "tier": int(SUPPLIERS[e["src"]]["tier"]),
+                        "dst": e["dst"], "dst_name": name(e["dst"]), "material": e["material"],
+                        "material_name": MATERIALS[e["material"]]["name"], "share": float(e["share"]),
+                        "verified": e["verified"] == "1", "evidence": e["evidence"], "depth": depth})
+            out += links(e["src"], e["material"], depth + 1, seen | {e["src"]})
+        return out
+    return {"product": p["id"], "name": p["name"], "plant": p["plant"], "plant_name": name(p["plant"]),
+            "materials": [{"material": m, "name": MATERIALS[m]["name"], "category": MATERIALS[m]["category"],
+                           "kg_per_m": KG_PER_M[(p["id"], m)], "links": links(p["plant"], m, 1, {p["plant"]})}
+                          for m in BOM[p["id"]]]}
