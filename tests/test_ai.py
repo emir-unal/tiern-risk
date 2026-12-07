@@ -255,5 +255,22 @@ class Weather(unittest.TestCase):
         self.assertTrue(all(set(r) == {"supplier_id", "name", "alert", "value", "date"} for r in rows))
 
 
+class Prices(unittest.TestCase):
+    def test_series_is_12_weeks_and_labelled_illustrative(self):
+        from backend import prices
+        s = prices.load()
+        self.assertEqual(set(s), {"M_ETH", "M_PE100"})
+        self.assertTrue(all(len(v) == 12 for v in s.values()))
+        with open(os.path.join(prices.D, "prices.csv")) as f:
+            self.assertTrue(all("illustrative" in line for line in list(f)[1:]))
+
+    def test_alerts_above_15_pct(self):
+        from backend import prices
+        a = {r["material"]: r for r in prices.price_alerts()}
+        self.assertTrue(all(set(r) == {"material", "change_pct", "alert"} for r in a.values()))
+        self.assertEqual((a["M_ETH"]["change_pct"], a["M_ETH"]["alert"]), (20.5, True))
+        self.assertEqual((a["M_PE100"]["change_pct"], a["M_PE100"]["alert"]), (8.3, False))
+
+
 if __name__ == "__main__":
     unittest.main()
