@@ -66,7 +66,7 @@ The REST contract (`POST /analyze` with `news_id`, `feed_id` or `text`, `/simula
 ./run.sh              # creates .venv, installs requirements, starts API :8000 + dashboard :8501, opens the browser
 ./run.sh --offline    # same, ignoring .env: keyword extraction, CSV graph
 ./run.sh --demo-weather   # adds ONE illustrative storm alert at Polyvest (Antwerp), labelled "illustrative"; combines with --offline
-.venv/bin/python -m unittest    # 102 tests, offline (the Neo4j parity test runs only if Aura is reachable)
+.venv/bin/python -m unittest    # 104 tests, offline (the Neo4j parity test runs only if Aura is reachable)
 ```
 Needs Python 3.11+ (macOS: `brew install python@3.12`). Other ports: `API_PORT=8010 UI_PORT=8511 ./run.sh`.
 Logs: `.venv/logs/`. Manual start: `.venv/bin/uvicorn backend.api:app --port 8000` and
