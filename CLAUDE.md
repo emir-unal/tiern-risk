@@ -56,8 +56,10 @@ sim_no_mitigation, sim_mitigated: {        # identical keys; straight from sim.s
 alternatives: [ {supplier_id: str = "S08", name: str = "Gulf Polymers Trading", material: str = "M_PP",
                  spare_t_per_month: float = 200.0, price_eur_t: float = 1150.0, lead_days: int = 9, qualification_days: int = 0,
                  ready_in_days: int = 9, needs_qualification: bool = false, upstream_risk: bool = false, rank: int = 1} ]  # 8 rows
-emails: [ {supplier_id: str = "S08", material: str = "M_PP", subject: str = "RFQ: PP copolymer granulate, ...", body: str,
-           materials: [str] = ["M_PP","M_PE100"]  **[optional]** once drafts are merged per supplier; `material` stays} ]  # 3 drafts, never sent
+emails: [ {supplier_id: str = "S08", material: str = "M_PP" (first of materials), materials: [str] = ["M_PP","M_PE100"],
+           subject: str = "RFQ: PP copolymer granulate, ...", body: str} ]
+         # one draft per supplier (N1: S08, S09, S22): top 3 suppliers without upstream_risk, all their alternatives' materials
+         # in rank order; draft_email(supplier_id, "M_PP,M_PE100", ...) gets them comma separated. Drafts only, never sent
 assumptions: [str] = ["All companies, plants and numbers are synthetic (gen_data.py).", ...,
                       "Inferred (unverified) link used: S11 -> S02 M_PE100 share 40% (inferred: customs/shipping data)"]
 scenario_table: [ {weeks: float = 4, mitigation: bool = false, total_lost_meters: int = 182356, total_lost_margin_eur: int = 394023,

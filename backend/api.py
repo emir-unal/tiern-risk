@@ -143,10 +143,13 @@ def analyze(news_id: str | None = None, text: str | None = None, weeks: float | 
     hit_nodes = {n["id"] for n in g["nodes"] if n["affected"]}
     mats = {p["material"] for p in no_mit["affected_paths"]} or set(ev["materials"])
     alts = alternatives(sid, mats, hit_nodes)
-    top = [a for a in alts if not a["upstream_risk"]][:3]
-    with ThreadPoolExecutor(3) as pool:  # mail_draft may call an LLM: draft the 3 e-mails in parallel
-        drafts = pool.map(lambda a: mail_draft.draft_email(a["supplier_id"], a["material"], w, {"event": ev}), top)
-        emails = [{"supplier_id": a["supplier_id"], "material": a["material"], **d} for a, d in zip(top, drafts)]
+    top = {}  # one e-mail per supplier: top 3 suppliers without upstream risk, all their materials in rank order
+    for a in alts:
+        if not a["upstream_risk"] and (a["supplier_id"] in top or len(top) < 3):
+            top.setdefault(a["supplier_id"], []).append(a["material"])
+    with ThreadPoolExecutor(3) as pool:  # mail_draft may call an LLM: draft the e-mails in parallel
+        drafts = pool.map(lambda s: mail_draft.draft_email(s, ",".join(top[s]), w, {"event": ev}), top)
+        emails = [{"supplier_id": s, "material": top[s][0], "materials": top[s], **d} for s, d in zip(top, drafts)]
     weather, prices = extras(g, mats)
     inferred = [f"Inferred (unverified) link used: {e['src']} -> {e['dst']} {e['material']} "
                 f"share {e['share']:.0%} ({e.get('evidence', 'no evidence')})"

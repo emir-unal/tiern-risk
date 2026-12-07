@@ -71,10 +71,13 @@ class N1Polyvest(unittest.TestCase):
         self.assertFalse(by_id[("S08", "M_PE100")]["needs_qualification"])  # Gulf: immediate
         self.assertTrue(by_id[("S22", "M_PE100")]["needs_qualification"])  # Adria: 45 days qualification
 
-    def test_three_email_drafts_for_top_alternatives(self):
-        top = [(a["supplier_id"], a["material"]) for a in self.r["alternatives"]][:3]
-        self.assertEqual([(m["supplier_id"], m["material"]) for m in self.r["emails"]], top)
-        self.assertTrue(all(m["subject"] and m["body"] for m in self.r["emails"]))
+    def test_one_email_per_top_supplier(self):
+        mails = self.r["emails"]
+        self.assertEqual([m["supplier_id"] for m in mails], ["S08", "S09", "S22"])  # S08 once, with both materials
+        for m in mails:
+            mats = [a["material"] for a in self.r["alternatives"] if a["supplier_id"] == m["supplier_id"]]
+            self.assertEqual((m["materials"], m["material"]), (mats, mats[0]))
+            self.assertTrue(m["subject"] and m["body"])
 
     def test_scenario_table_and_sensitivity(self):
         self.assertEqual(self.r["scenario_table"], json.loads(json.dumps(sim.scenario_table("S11"))))
