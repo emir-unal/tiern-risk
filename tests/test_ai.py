@@ -4,6 +4,7 @@ the LLM and Open-Meteo are replaced by fakes. Run from the repo root: python -m 
 import json
 import os
 import re
+import sys
 import unittest
 from datetime import date, timedelta
 from unittest import mock
@@ -527,6 +528,95 @@ class NewsFeed(unittest.TestCase):
             rows = self.f.scan_feed()
         self.assertEqual((rows[0]["id"], rows[0]["method"], rows[0]["confidence"]), ("F01", "llm", 0.9))
         self.assertEqual(sum(r["relevant"] for r in rows), 1)
+
+
+class LiveNews(unittest.TestCase):
+    """Live RSS source: opt-in (NEWS_LIVE=1), 4 s timeout, offline -> synthetic feed only. Network is always faked."""
+    RSS = """<?xml version="1.0"?><rss><channel>
+      <item><title>Fire at petrochemical plant in Chubut contained - Reuters</title>
+        <link>https://news.example/a1</link><pubDate>Thu, 03 Dec 2026 10:00:00 GMT</pubDate>
+        <description>&lt;a href="x"&gt;Fire at petrochemical plant&lt;/a&gt; Reuters</description>
+        <source url="https://reuters.com">Reuters</source></item>
+      <item><title>Polyvest Petrochemicals halts Antwerp cracker for three weeks - Example Wire</title>
+        <link>https://news.example/a2</link><pubDate>Fri, 04 Dec 2026 08:00:00 GMT</pubDate>
+        <source url="https://example.org">Example Wire</source></item>
+    </channel></rss>"""
+
+    def setUp(self):
+        from backend import news_feed
+        self.f = news_feed
+        self.patches = [mock.patch.dict(self.f._live, {"at": 0.0, "items": []}), mock.patch.dict(os.environ, {"NEWS_LIVE": "1"})]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+        api = sys.modules.get("backend.api")
+        for d in (self.f.LIVE_ITEMS, getattr(api, "FEED", {})):  # leave no live ids behind for other tests
+            for k in [k for k in d if k.startswith("L")]:
+                del d[k]
+
+    def online(self):
+        return mock.patch.object(self.f.requests, "get", return_value=mock.Mock(text=self.RSS, **{"raise_for_status.return_value": None}))
+
+    def test_parse_rss(self):
+        items = self.f.parse_rss(self.RSS)
+        self.assertEqual([i["headline"] for i in items], ["Fire at petrochemical plant in Chubut contained",
+                                                          "Polyvest Petrochemicals halts Antwerp cracker for three weeks"])
+        self.assertEqual(items[0]["source"], "Google News RSS (live) · Reuters")
+        self.assertEqual((items[0]["url"], items[0]["date"], items[0]["synthetic"]), ("https://news.example/a1", "2026-12-03", False))
+        self.assertTrue(all(i["id"].startswith("L") for i in items))
+
+    def test_scan_includes_live_rows_with_source_and_url(self):
+        with self.online() as get:
+            rows = self.f.scan_feed()
+        self.assertEqual(get.call_args.kwargs["timeout"], self.f.LIVE_TIMEOUT_S)
+        self.assertEqual(self.f.LIVE_TIMEOUT_S, 4)
+        live = [r for r in rows if r["id"].startswith("L")]
+        self.assertEqual(len(live), 2)
+        self.assertTrue(all(r["source"].startswith("Google News RSS (live)") and r["url"] for r in live))
+        self.assertTrue(all("url" not in r for r in rows if r["id"].startswith("F")))  # synthetic rows: contract keys
+        by_head = {r["headline"]: r for r in live}
+        polyvest = by_head["Polyvest Petrochemicals halts Antwerp cracker for three weeks"]
+        self.assertEqual({r["id"] for r in rows if r["relevant"]}, {"F01", "F02", "F03", polyvest["id"]})
+        self.assertFalse(by_head["Fire at petrochemical plant in Chubut contained"]["relevant"])  # not our network
+
+    def test_live_item_registered_for_analyze(self):
+        from backend import api
+        with self.online():
+            rows = self.f.scan_feed()
+        lid = next(r["id"] for r in rows if r["id"].startswith("L") and r["relevant"])
+        self.assertIn(lid, api.FEED)
+        r = api.analyze_endpoint(api.AnalyzeReq(feed_id=lid))
+        self.assertEqual((r["event"]["company_id"], r["event"]["weeks"]), ("S11", 3.0))
+
+    def test_offline_or_slow_falls_back_to_synthetic(self):
+        for err in (self.f.requests.ConnectionError("offline"), self.f.requests.Timeout("slow")):
+            with self.subTest(type(err).__name__), mock.patch.dict(self.f._live, {"at": 0.0, "items": []}), \
+                    mock.patch.object(self.f.requests, "get", side_effect=err):
+                rows = self.f.scan_feed()
+                self.assertEqual({r["id"] for r in rows}, {n["id"] for n in self.f.load_feed()})
+
+    def test_off_by_default(self):
+        with mock.patch.dict(os.environ, {"NEWS_LIVE": ""}), mock.patch.object(self.f.requests, "get") as get:
+            self.assertEqual(self.f.fetch_live(), [])
+        get.assert_not_called()
+
+
+class SmallReviewFixes(unittest.TestCase):
+    def test_and_clause_new_disruption_counts(self):
+        ev = events.extract_event("Polyvest Petrochemicals resumes production after a short stop "
+                                  "and a fire shuts it for three weeks")
+        self.assertEqual((ev["relevant"], ev["company_id"], ev["weeks"]), (True, "S11", 3.0))
+        self.assertFalse(events.extract_event("Polyvest Petrochemicals completes fire drill and safety review")["relevant"])
+
+    def test_chat_number_from_question_is_not_evidence(self):
+        from backend import chat
+        q = "What if our main supplier of polymer granulate stops for four weeks and we lose 123,456 m?"
+        self.assertNotIn("123,456", "\n".join(chat.answer(q)["verified_facts"]))
+        with fake_llm({"answer": "You would lose 123,456 m of pipe."}):
+            self.assertFalse(chat.answer(q)["answer"].startswith("You would lose"))
 
 
 if __name__ == "__main__":
