@@ -146,6 +146,25 @@ def llm_json(system: str, user: str) -> dict | None:
     return out
 
 
+def llm_chat(messages: list[dict], tools: list[dict] | None = None, tool_choice: str = "auto",
+             timeout: float = LLM_TIMEOUT_S) -> dict | None:
+    """One chat call with optional tool calling (temperature 0), for chat.py's agent loop. None without
+    OPENAI_API_KEY; raises on network/API errors (callers fall back).
+    -> {"content": str|None, "tool_calls": [{"id", "name", "arguments" (JSON str)}], "usage": {...}}"""
+    if not os.getenv("OPENAI_API_KEY"):
+        return None
+    from openai import OpenAI
+
+    client = OpenAI(timeout=timeout, max_retries=0)
+    extra = {"tools": tools, "tool_choice": tool_choice} if tools else {}
+    r = client.chat.completions.create(model=LLM_MODEL, temperature=0, messages=messages, **extra)
+    m, u = r.choices[0].message, r.usage
+    return {"content": m.content,
+            "tool_calls": [{"id": c.id, "name": c.function.name, "arguments": c.function.arguments}
+                           for c in m.tool_calls or []],
+            "usage": {"prompt_tokens": getattr(u, "prompt_tokens", 0), "completion_tokens": getattr(u, "completion_tokens", 0)}}
+
+
 def match_supplier(name) -> dict | None:
     """Map a free-text company name to a row of suppliers.csv (exact, substring, then fuzzy)."""
     if not name:
