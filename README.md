@@ -27,7 +27,7 @@ news text ──▶ event extraction ──▶ supply graph ──▶ simulation
 | Recommendation + e-mails | One sentence built from the sim and the alternatives table only (no LLM, no invented numbers); one RFQ draft per supplier for the top 3 suppliers without upstream risk. |
 | Dashboard | Graph and map, KPI cards, loss and stock-runway charts, 2/4/8-week comparison, alternatives, drafts, assumptions, sensitivity and a grounded Q&A ("Ask the analyst"). |
 
-The REST contract (`POST /analyze`, `/simulate`, `/chat`, `GET /graph`, `/news`, `/health`) is in `CLAUDE.md`.
+The REST contract (`POST /analyze` with `news_id`, `feed_id` or `text`, `/simulate`, `/chat`, `GET /graph`, `/news`, `/feed`, `/health`) is in `CLAUDE.md`.
 
 ## Why the numbers can be trusted
 - **VERIFIED vs INFERRED links.** Each supply link carries its evidence: 31 are verified (contract, supplier declaration,
@@ -66,7 +66,7 @@ The REST contract (`POST /analyze`, `/simulate`, `/chat`, `GET /graph`, `/news`,
 ./run.sh              # creates .venv, installs requirements, starts API :8000 + dashboard :8501, opens the browser
 ./run.sh --offline    # same, ignoring .env: keyword extraction, CSV graph
 ./run.sh --demo-weather   # adds ONE illustrative storm alert at Polyvest (Antwerp), labelled "illustrative"; combines with --offline
-.venv/bin/python -m unittest    # 77 tests, offline (the Neo4j parity test runs only if Aura is reachable)
+.venv/bin/python -m unittest    # 92 tests, offline (the Neo4j parity test runs only if Aura is reachable)
 ```
 Needs Python 3.11+ (macOS: `brew install python@3.12`). Other ports: `API_PORT=8010 UI_PORT=8511 ./run.sh`.
 Logs: `.venv/logs/`. Manual start: `.venv/bin/uvicorn backend.api:app --port 8000` and

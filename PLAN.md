@@ -34,7 +34,7 @@ OpenAI tokens: runtime LLM calls (event extraction, chat, e-mail). Claude: writi
 
 ## Demo flow (the 7 steps from the brief)
 1. News N1 arrives → company (Polyvest) and material (PE100/PP) are recognized. N2–N4 are rejected as false alarms.
-2. The graph traces Tier-3 (Rhine Crackers) → Tier-2 (Polyvest) → Tier-1 (Rhein, Baltic) → Hamm/Poznań → products; **the Baltic→Polyvest link is marked "inferred"**.
+2. The graph traces Tier-2 (Polyvest, disrupted) → Tier-1 (Rhein Polymer Handel, Baltic Compounds) → Hamm/Poznań → materials (PE100, PP) → products; **the Polyvest → Baltic Compounds link is marked "inferred"** (customs/shipping data), Polyvest → Rhein is verified (supplier declaration). Rhine Crackers (Tier-3) is upstream of Polyvest and not affected in N1.
 3. Stock coverage: Hamm PE100 has about 8 days of full coverage; with partial supply loss, shortage starts around day 26.
 4. 4-week scenario (slider 2/4/8).
 5. Without mitigation: ~165k m lost, ~€365k margin. With mitigation: ~15k m, ~€40k margin + ~€63k extra cost (spot buying). 8 weeks: 646k m → 53k m.
