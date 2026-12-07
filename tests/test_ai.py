@@ -238,8 +238,9 @@ class Chat(unittest.TestCase):
 
     def test_out_of_scope_is_unknown(self):
         r = self.c.answer("How is the weather in Paris?")
-        self.assertTrue(r["answer"].startswith("Unknown"))
+        self.assertTrue(r["answer"].startswith("Our data does not contain that"))
         self.assertEqual(r["evidence"], [])
+        self.assertIsNone(r["scenario"])
 
     def test_llm_summary_rejected_if_it_invents_numbers(self):
         invented = "999,999"
