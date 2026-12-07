@@ -146,6 +146,14 @@ def _optional(module: str, fn: str):
         return None
 
 
+def _result(f, deadline: float) -> list[dict]:
+    """The dict items of an optional source's future, or [] if it raised, returned junk or missed the deadline."""
+    try:
+        return [x for x in f.result(timeout=max(0.0, deadline - time.monotonic())) or [] if isinstance(x, dict)]
+    except Exception:
+        return []
+
+
 def extras(g: dict, materials: set[str]) -> tuple[list, list, list]:
     """weather alerts for affected suppliers and plants, price alerts for affected materials, World Bank cost drivers of
     affected materials. [] for any source that is missing, raises, returns junk or is slower than EXT_TIMEOUT:
@@ -157,12 +165,7 @@ def extras(g: dict, materials: set[str]) -> tuple[list, list, list]:
     pf = EXT_POOL.submit(price_alerts) if price_alerts else None
     mf = EXT_POOL.submit(market_indicators) if market_indicators else None
     deadline = time.monotonic() + EXT_TIMEOUT
-
-    def result(f):
-        try:
-            return [x for x in f.result(timeout=max(0.0, deadline - time.monotonic())) or [] if isinstance(x, dict)]
-        except Exception:
-            return []
+    result = lambda f: _result(f, deadline)  # noqa: E731
     weather = [{**a, "supplier_id": n["id"], "name": n["name"]} for n, f in wf for a in result(f)]
     prices = [p for p in result(pf) if p.get("material") in materials] if pf else []
     market = [m for m in result(mf) if materials & set(m.get("drives") or [])] if mf else []
@@ -280,6 +283,35 @@ def chat_endpoint(req: ChatReq):
 @app.get("/graph")
 def graph_endpoint(disrupted: str = "", materials: bool = False):
     return graph.get_graph([s for s in disrupted.split(",") if s], materials=materials)
+
+
+@app.get("/signals")
+def signals_endpoint():
+    """Watchlist without any news event: weather alerts at every supplier and plant site, every World Bank cost
+    driver; each item + products = ids of our products it can hit. A part is [] if its module is missing, raises
+    or is slower than EXT_TIMEOUT."""
+    site_alerts, market_indicators = _optional("weather", "site_alerts"), _optional("prices", "market_indicators")
+    sites = [(i, r) for i, r in list(SUPPLIERS.items()) + list(PLANTS.items()) if r.get("lat") and r.get("lon")]
+    wf = [(i, r, EXT_POOL.submit(site_alerts, float(r["lat"]), float(r["lon"]))) for i, r in sites] if site_alerts else []
+    mf = EXT_POOL.submit(market_indicators) if market_indicators else None
+    deadline = time.monotonic() + EXT_TIMEOUT
+    products = DATA[3]
+
+    def hit_by(site: str) -> list[str]:
+        if site in PLANTS:
+            return [p["id"] for p in products if p["plant"] == site]
+        return [n["id"] for n in graph.get_graph([site])["nodes"] if n["type"] == "product" and n["affected"]]
+    weather = []
+    for i, r, f in wf:
+        alerts = [a for a in _result(f, deadline) if a.get("alert")]
+        if alerts:
+            tier = int(r["tier"]) if r.get("tier") else None
+            kind = "supplier" if i in SUPPLIERS else "plant"
+            weather += [{**a, "site_id": i, "name": r["name"], "type": kind, "tier": tier, "products": hit_by(i)}
+                        for a in alerts]
+    market = [{**m, "products": [p["id"] for p in products if set(graph.BOM[p["id"]]) & set(m.get("drives") or [])]}
+              for m in (_result(mf, deadline) if mf else [])]
+    return {"weather": weather, "market": market}
 
 
 @app.get("/trace")

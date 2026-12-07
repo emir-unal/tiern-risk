@@ -17,7 +17,7 @@ News event → LLM extracts company → Neo4j graph traces Tier-3→Tier-1→pla
 - `sim.simulate(supplier_id,weeks,mitigate=True)->dict`: see sim.py docstring (already implemented). Adds `stock_t_by_day: {"P_x/M_y": [float]}` (affected plant/material pairs, day 0..horizon) for the runway chart (C).
 - `mail_draft.draft_email(supplier_id:str,material_id:str,weeks:float,context:dict)->{"subject":str,"body":str}`
 - `chat.answer(question:str)->{"answer":str,"evidence":[str]}` (grounded in graph/sim results; say "unknown" if not in data)
-- REST (C): `POST /analyze {news_id|feed_id|text, weeks?}` → `{event, graph, sim_no_mitigation, sim_mitigated, alternatives, emails, assumptions, ...}` (full shape in CONTRACT below); `POST /simulate {supplier_id,weeks,mitigate}`; `POST /chat {question}`; `GET /graph?disrupted=S11`; `GET /trace?product=PE100-110`; `GET /health`; `GET /news`; `GET /feed`
+- REST (C): `POST /analyze {news_id|feed_id|text, weeks?}` → `{event, graph, sim_no_mitigation, sim_mitigated, alternatives, emails, assumptions, ...}` (full shape in CONTRACT below); `POST /simulate {supplier_id,weeks,mitigate}`; `POST /chat {question}`; `GET /graph?disrupted=S11`; `GET /trace?product=PE100-110`; `GET /signals`; `GET /health`; `GET /news`; `GET /feed`
 - `/analyze` lists: `alternatives[]` = `{supplier_id,name,material,spare_t_per_month,price_eur_t,lead_days,qualification_days,ready_in_days,needs_qualification,upstream_risk,rank}` sorted by ready_in_days then price (`upstream_risk` = the alternative is itself downstream of the disrupted supplier); `emails[]` = `{supplier_id,material,materials,subject,body}`, one per supplier for the top 3 suppliers without upstream_risk, listing all their materials; `assumptions[]` = str (fixed list + one line per inferred edge used). If `event.relevant` is false: `graph`/`sim_*` = null, lists empty.
 
 ## CONTRACT (owner C; the exact reference for `/analyze` and `/chat`, it supersedes the one-liners above)
@@ -111,6 +111,12 @@ then served from memory (no LLM calls on refresh). Item: `{id: "F01", date: "202
 supplier_id: str|null = "S16", material: str|null = "M_PE100,M_PP" (comma-separated), weeks: float = 6.0, confidence: float,
 method: "llm"|"keyword", rationale: str}`. Analyse one with `POST /analyze {"feed_id": "F01"}`. `GET /news` is unchanged: the 4
 demo items of `data/news_events.json` `{id, date, source, headline, body}` for the dashboard's news list.
+
+`GET /signals` → watchlist without any news event (C): `{weather: [weather.site_alerts item + site_id, name, type: "supplier"|"plant",
+tier: int|null, products: [str]], market: [prices.market_indicators item + products: [str]]}`; weather = alert items at EVERY supplier
+and plant site, market = every World Bank series; `products` = ids of our products the site or series can hit (supplier: downstream
+products as in get_graph; plant: products made there; market: BOM contains a `drives` material). A part is [] if its module is
+missing, fails or takes > 4 s.
 
 `GET /trace?product=PE100-110` → `graph.trace(product_id)` (B), unknown product → 404: `{product, name, plant, plant_name,
 materials: [{material, name, category, kg_per_m (bom.csv), links: [{src, src_name, tier, dst, dst_name, material, material_name,

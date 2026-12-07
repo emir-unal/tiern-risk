@@ -143,6 +143,20 @@ class DashboardTest(unittest.TestCase):
         for _, band in rw["band"].iloc[1:].iterrows():  # the stock lasts beyond the plant's supply gap
             self.assertGreater(rw["bars"][rw["bars"]["row"] == band["row"]]["x2"].max(), band["x2"])
 
+    def test_watchlist_shows_without_any_news_event(self):
+        from backend import prices
+        st.cache_data.clear()  # watch() is cached per process
+        self.addCleanup(st.cache_data.clear)
+        with mock.patch.dict(sys.modules, {"backend.prices": prices}):  # real World Bank snapshot
+            self.at = AppTest.from_file(APP, default_timeout=120).run()
+            self.click("pick_N2")  # a false alarm: no supplier hit
+        page = self.page()
+        self.assertIn("Watchlist: weather and raw-material prices across our whole network", page)
+        for m in prices.market_indicators():
+            self.assertIn(f"<b>{m['commodity']}</b>: ${m['price']:,.2f}", page)
+            self.assertIn(f"{m['change_12m_pct']:+g}% in 12 months", page)
+        self.assertIn("Can hit 5 of our 7 products: PE100-110", page)  # Brent -> PE100/PP products (bom.csv)
+
     def test_false_alarms_show_no_impact(self):
         for nid in ("N2", "N3", "N4"):
             with self.subTest(nid):
