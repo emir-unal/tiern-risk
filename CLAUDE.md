@@ -21,7 +21,8 @@ News event → LLM extracts company → Neo4j graph traces Tier-3→Tier-1→pla
 - `/analyze` lists: `alternatives[]` = `{supplier_id,name,material,spare_t_per_month,price_eur_t,lead_days,qualification_days,ready_in_days,needs_qualification,upstream_risk,rank}` sorted by ready_in_days then price (`upstream_risk` = the alternative is itself downstream of the disrupted supplier); `emails[]` = `{supplier_id,material,subject,body}` for the top 3 alternatives without upstream_risk; `assumptions[]` = str (fixed list + one line per inferred edge used). If `event.relevant` is false: `graph`/`sim_*` = null, lists empty.
 
 ## CONTRACT (owner C; the exact reference for `/analyze` and `/chat`, it supersedes the one-liners above)
-`POST /analyze {"news_id":"N1"} | {"text":str}, "weeks"?: float` → JSON object. Example values are the real N1 response (4 weeks), except where marked *(illustrative)*.
+`POST /analyze {"news_id":"N1"} | {"feed_id":"F01"} | {"text":str}, "weeks"?: float` → JSON object. Precedence: non-blank text, then feed_id
+(text of that `data/news_feed.json` item: "headline. body"), then news_id. Example values are the real N1 response (4 weeks), except where marked *(illustrative)*.
 Fields marked **[optional]** are not served yet: the dashboard must handle them missing (`r.get(...)`). Never rename or remove a field without a CONTRACT commit.
 ```
 event: {                                   # always present
@@ -73,7 +74,7 @@ sensitivity: {weeks: float = 4.0, mitigation: false, with_inferred_meters: int =
               delta_meters: int = 60029, with_inferred_margin_eur: int = 365367, verified_only_margin_eur: int = 279581,
               delta_margin_eur: int = 85786, inferred_edges: [str] = ["S11->S02 M_PE100", "S11->S02 M_PP"]}
               # loss (no mitigation) if inferred links are real vs. only verified links exist; null if not relevant
-weather: [ {supplier_id: str, name: str, alert: str, value: float, date: str} ]   always present: affected suppliers only; [] if
+weather: [ {supplier_id: str, name: str, alert: str, value: float, date: str, source: "open-meteo"|"offline"|"illustrative"} ]   always present: affected suppliers only; [] if
          no module yet/none/error/offline/>4 s; item = a weather.site_alerts item + supplier_id, name. *(illustrative: {"S11","Polyvest Petrochemicals","heavy snow",25.0,"2026-12-09"})*
 prices:  [ {material: str, price_eur_t: float, change_pct: float, alert: str} ]   always present: affected materials only; [] if no module yet/none/error/offline/>4 s
          *(illustrative: {"M_PE100", 1265.0, 5.4, "PE100 +5.4% in 4 weeks"})*
@@ -88,7 +89,14 @@ recommendation: str|null = "Order from Gulf Polymers Trading (S08): 297 t PE100 
 Sources of the optional fields (A): `weather.site_alerts(lat:float, lon:float)->[{"alert":str,"value":float,"date":str}]`,
 called per affected supplier (C adds supplier_id/name); `prices.price_alerts()->[{"material","price_eur_t","change_pct","alert"}]`.
 C calls both only if the module exists, in a thread pool with try/except and a 4 s budget: they can never break `/analyze`.
-Errors: unknown `news_id` → 404; neither `news_id` nor a non-blank `text` → 422; `weeks` not in (0, 52] (or NaN) → 422 (also `/simulate`); any other failure in `/analyze` → 500 `"analyze failed: <Exception>: <msg>"`. `POST /simulate` unknown `supplier_id` → 404.
+Errors: unknown `news_id` or `feed_id` → 404; none of `news_id`, `feed_id`, non-blank `text` → 422; `weeks` not in (0, 52] (or NaN) → 422 (also `/simulate`); any other failure in `/analyze` → 500 `"analyze failed: <Exception>: <msg>"`. `POST /simulate` unknown `supplier_id` → 404.
+
+`GET /feed` → `news_feed.scan_feed()` (A): every item of `data/news_feed.json` (12, synthetic) through `events.extract_event`,
+relevant first, then confidence desc, then date desc. Scanned once per server start and mode (LLM if `OPENAI_API_KEY`, else keyword),
+then served from memory (no LLM calls on refresh). Item: `{id: "F01", date: "2026-12-07", headline: str, relevant: bool,
+supplier_id: str|null = "S16", material: str|null = "M_PE100,M_PP" (comma-separated), weeks: float = 6.0, confidence: float,
+method: "llm"|"keyword", rationale: str}`. Analyse one with `POST /analyze {"feed_id": "F01"}`. `GET /news` is unchanged: the 4
+demo items of `data/news_events.json` `{id, date, source, headline, body}` for the dashboard's news list.
 
 `POST /chat {"question": str}` → `{"answer": str, "evidence": [str]}` = `chat.answer(question:str)` (A). Answer only from graph/sim/CSV
 results; anything else → say "unknown". `evidence` = where each figure came from, e.g. `["sim.simulate('S11', 4, mitigate=False)",

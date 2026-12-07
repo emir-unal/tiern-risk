@@ -82,6 +82,56 @@ class BadInput(unittest.TestCase):
         self.assertEqual(analyze(news_id="N1", weeks=0.5)["sim_no_mitigation"]["weeks"], 0.5)
 
 
+class Feed(unittest.TestCase):
+    """GET /feed (scan of data/news_feed.json, cached) and POST /analyze {"feed_id"}."""
+
+    def setUp(self):
+        api._feed_cache.clear()
+
+    def test_feed_relevant_first_with_contract_keys(self):
+        rows = api.feed()
+        keys = {"id", "date", "headline", "relevant", "supplier_id", "material", "weeks", "confidence", "method", "rationale"}
+        self.assertEqual({r["id"] for r in rows}, set(api.FEED))
+        self.assertTrue(all(set(r) == keys and r["method"] == "keyword" for r in rows))
+        flags = [r["relevant"] for r in rows]
+        self.assertEqual(flags, sorted(flags, reverse=True))
+        self.assertEqual((rows[0]["id"], rows[0]["supplier_id"], rows[0]["weeks"]), ("F01", "S16", 6.0))
+        json.dumps(rows, allow_nan=False)
+
+    def test_feed_is_scanned_once_per_mode(self):
+        scans = []
+        fake = lambda: scans.append(os.getenv("OPENAI_API_KEY")) or [{"id": "F01"}]  # noqa: E731
+        with mock.patch.object(api.news_feed, "scan_feed", side_effect=fake):
+            for _ in range(3):
+                self.assertEqual(api.feed(), [{"id": "F01"}])
+            with mock.patch.dict(os.environ, {"OPENAI_API_KEY": "sk-test"}):  # never called: scan_feed is faked
+                api.feed(), api.feed()
+            api.feed()
+        self.assertEqual(scans, [None, "sk-test"])  # one keyword scan, one LLM scan, then memory
+
+    def test_analyze_feed_item_equals_its_text(self):
+        by_id = analyze(feed_id="F01")
+        by_text = analyze(text=api.news_feed.text(api.FEED["F01"]))
+        self.assertEqual((by_id["event"]["company_id"], by_id["event"]["weeks"]), ("S16", 6.0))
+        self.assertEqual(by_id, by_text)
+        self.assertFalse(analyze(feed_id="F04")["event"]["relevant"])  # noise item
+
+    def test_precedence_text_then_feed_then_news(self):
+        self.assertEqual(analyze(feed_id="F01", news_id="N1")["event"]["company_id"], "S16")
+        self.assertEqual(analyze(feed_id="F01", text="Local bakery news")["event"]["company_id"], None)
+        self.assertEqual(analyze(feed_id="F01", text="  ")["event"]["company_id"], "S16")  # blank text = no text
+        self.assertEqual(analyze(feed_id="F01", weeks=2)["sim_no_mitigation"]["weeks"], 2)
+
+    def test_feed_id_errors(self):
+        for body, code in (({"feed_id": "F99"}, 404), ({"feed_id": "F99", "news_id": "N1"}, 404),
+                           ({"feed_id": ""}, 422), ({"feed_id": "F01", "weeks": 0}, 422)):
+            with self.subTest(body=body):
+                c, detail = status(lambda: api.analyze_endpoint(api.AnalyzeReq(**body)))
+                self.assertEqual(c, code)
+        self.assertIn("feed_id", status(lambda: api.analyze_endpoint(api.AnalyzeReq()))[1])
+        self.assertIsNotNone(analyze(feed_id="F99", text="Fire at Rhine Crackers: plant shut")["graph"])  # text wins
+
+
 class EverySupplier(unittest.TestCase):
     """A fire at each of the 21 suppliers, for 2, 4 and 8 weeks: detected, simulated, consistent."""
 
