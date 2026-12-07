@@ -145,12 +145,14 @@ with st.sidebar:
     if (res.get("graph") or {}).get("source"):
         neo = res["graph"]["source"] == "neo4j"
         st.badge("Graph: Neo4j (Cypher)" if neo else "Graph: CSV fallback", color="violet" if neo else "gray")
-    if res.get("weather") or res.get("prices"):
+    if ev["relevant"]:
         st.subheader("External signals")
         for key, title in (("weather", "Weather"), ("prices", "Prices")):
+            st.caption(title)
             if res.get(key):
-                st.caption(title)
                 show(res[key])
+            else:
+                st.caption(f"No {title.lower()} alert for the affected supply chain.")
 
 st.title("Supply Chain Risk Command Center")
 st.caption("⚠️ All companies, plants and figures are synthetic demo data. E-mails are drafts only, never sent.")
