@@ -1,9 +1,15 @@
 """Supply graph for the dependency view and map. Owner: B.
-M0: computed from data/*.csv (plain Python). B adds the Neo4j version and keeps this as the fallback.
+Downstream tracing runs as Cypher on Neo4j when NEO4J_URI is set and reachable (load it with load_neo4j.py);
+otherwise the same rule runs in plain Python on data/*.csv. Node/edge attributes come from the CSVs either way.
 """
 import csv
 import os
+import ssl
+import time
 from collections import defaultdict
+
+import certifi
+from neo4j import GraphDatabase, Query
 
 D = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
 
@@ -42,9 +48,58 @@ def _hit(disrupted):
     return edges, hit
 
 
+NEO4J_TIMEOUT = 5.0  # seconds per connection/query, then the CSV copy is used
+NEO4J_RETRY_AFTER = 60.0  # after a failure, skip Neo4j this long so requests don't each stall 5 s
+_neo = {"driver": None, "down_until": 0.0}
+
+# Hit SUPPLIES edges downstream of $ids, same rule as _hit and sim.py: consecutive links carry the same material,
+# or a raw material feeds a node with no inbound link for the next material (cracker <- ethylene). Also in queries.cypher.
+Q_HIT = """
+WITH [(a)-[x:SUPPLIES]->(n) | n.id + '|' + x.material] AS inbound,
+     COLLECT { MATCH (m:Material {category: 'raw'}) RETURN m.id } AS raws
+MATCH (d:Entity) WHERE d.id IN $ids
+MATCH p = (d)-[:SUPPLIES*1..8]->()
+WITH relationships(p) AS rs, nodes(p) AS ns, inbound, raws
+WHERE all(i IN range(0, size(rs) - 2) WHERE rs[i].material = rs[i + 1].material
+          OR (rs[i].material IN raws AND NOT (ns[i + 1].id + '|' + rs[i + 1].material) IN inbound))
+UNWIND rs AS r
+RETURN DISTINCT startNode(r).id AS src, endNode(r).id AS dst, r.material AS material
+"""
+
+
+def _neo4j_hit(disrupted):
+    """{(src, dst, material)} of hit edges from Neo4j, or None when it is not configured or not reachable."""
+    if not os.getenv("NEO4J_URI") or time.monotonic() < _neo["down_until"]:
+        return None
+    try:
+        if _neo["driver"] is None:
+            uri, cfg = os.environ["NEO4J_URI"], {}
+            if "+s://" in uri:  # verify TLS with certifi's CAs: some Python builds (python.org macOS) have no CA store
+                uri, cfg = uri.replace("+s://", "://", 1), {"ssl_context": ssl.create_default_context(cafile=certifi.where())}
+            _neo["driver"] = GraphDatabase.driver(
+                uri, auth=(os.environ["NEO4J_USER"], os.environ["NEO4J_PASSWORD"]),
+                connection_timeout=NEO4J_TIMEOUT, connection_acquisition_timeout=NEO4J_TIMEOUT, **cfg)
+        with _neo["driver"].session() as s:
+            rows = s.run(Query(Q_HIT, timeout=NEO4J_TIMEOUT), ids=sorted(disrupted))
+            return {(r["src"], r["dst"], r["material"]) for r in rows}
+    except Exception:
+        _neo["down_until"] = time.monotonic() + NEO4J_RETRY_AFTER
+        if _neo["driver"] is not None:
+            _neo["driver"].close()
+            _neo["driver"] = None
+        return None
+
+
 def get_graph(disrupted: list[str]) -> dict:
     disrupted = set(disrupted)
-    hit_edges, hit = _hit(disrupted)
+    keys = _neo4j_hit(disrupted) if disrupted else None
+    if keys is None:
+        hit_edges, hit = _hit(disrupted)
+    else:
+        hit_edges = {i for i, e in enumerate(EDGES) if (e["src"], e["dst"], e["material"]) in keys}
+        hit = defaultdict(set)
+        for i in hit_edges:
+            hit[EDGES[i]["dst"]].add(EDGES[i]["material"])
     nodes = {}
     for e in EDGES:
         for n in (e["src"], e["dst"]):
@@ -65,4 +120,4 @@ def get_graph(disrupted: list[str]) -> dict:
                           "lat": None, "lon": None, "affected": bool(lost)}
         edges.append({"src": p["plant"], "dst": p["id"], "material": (lost or BOM[p["id"]])[0], "share": None,
                       "verified": True, "affected": bool(lost), "evidence": "bill of materials"})
-    return {"nodes": list(nodes.values()), "edges": edges}
+    return {"nodes": list(nodes.values()), "edges": edges, "source": "csv" if keys is None else "neo4j"}
