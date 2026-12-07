@@ -39,12 +39,13 @@ sim_no_mitigation, sim_mitigated: {        # identical keys; straight from sim.s
   disrupted: [str] = ["S11"]   weeks: float = 4.0   mitigation: bool = false | true
   affected_paths: [ {plant: str = "P_HAM", material: str = "M_PE100", via: str = "S01" (Tier-1 supplier),
                      share_lost: float = 0.595, onset_day: int = 14,
-                     chain: [str] = ["S11","S01","P_HAM"]  **[optional]** Tier-N -> plant, chain carrying the largest share,
-                     verified: bool = true                 **[optional]** false if any link on any chain feeding this path is inferred} ]
+                     chain: [str] = ["S11","S01","P_HAM"]  Tier-N -> plant, the chain carrying the largest share,
+                     verified: bool = true                 false if any link on any chain feeding this path is inferred} ]
   inventory_coverage_days: {"P_HAM/M_PE100": float = 8.0, ...}            # full-coverage days, affected pairs only
   first_shortage_day: {"P_HAM/M_PE100": int = 26, ...}                    # mitigated: {"P_HAM/M_PE100": 38}; missing key = no shortage
   first_safety_stock_breach_day: {"P_HAM/M_PE100": int = 18, ...}
-  stock_t_by_day: {"P_HAM/M_PE100": [float] = [382.9, 382.9, ...]}       **[optional]** day 0..weeks*7+60, affected pairs (runway chart)
+  stock_t_by_day: {"P_HAM/M_PE100": [float] = [382.9, 382.9, ...]}       day 0..weeks*7+60, same keys as coverage (runway chart)
+  inferred_links_used: [str] = ["S11->S02 M_PE100", "S11->S02 M_PP"]      # inferred edges that carry loss in this scenario
   affected_products: [ {product: str = "PE100-110", plant: str = "P_HAM", lost_meters: int = 94239,
                         lost_margin_eur: int = 197902, lost_revenue_eur: int = 867001} ]   # sorted by lost margin, desc
   total_lost_meters: int = 182356 (mitigated 19024)   total_lost_margin_eur: int = 394023 (50582)
