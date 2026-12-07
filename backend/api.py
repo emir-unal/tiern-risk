@@ -1,6 +1,7 @@
 """REST orchestration. Owner: C.  Run from the repo root: uvicorn backend.api:app --reload"""
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -44,7 +45,9 @@ class ChatReq(BaseModel):
     question: str
 
 
-def alternatives(disrupted: str, materials: set[str]) -> list[dict]:
+def alternatives(disrupted: str, materials: set[str], hit_nodes: set[str]) -> list[dict]:
+    """Ranked by ready_in_days, then price. upstream_risk: the alternative is itself downstream
+    of the disrupted supplier in the graph (so its spare capacity may not be real)."""
     rows = []
     for a in ALTS:
         if a["supplier"] == disrupted or a["material"] not in materials:
@@ -54,7 +57,7 @@ def alternatives(disrupted: str, materials: set[str]) -> list[dict]:
         rows.append({"supplier_id": a["supplier"], "name": SUPPLIERS[a["supplier"]]["name"], "material": a["material"],
                      "spare_t_per_month": float(a["spare_t_per_month"]), "price_eur_t": float(a["price_eur_t"]),
                      "lead_days": lead, "qualification_days": qual, "ready_in_days": lead + qual,
-                     "needs_qualification": qual > 0})
+                     "needs_qualification": qual > 0, "upstream_risk": a["supplier"] in hit_nodes})
     rows.sort(key=lambda r: (r["ready_in_days"], r["price_eur_t"]))
     return [dict(r, rank=i + 1) for i, r in enumerate(rows)]
 
@@ -63,8 +66,11 @@ def analyze(news_id: str | None = None, text: str | None = None, weeks: float | 
     if text is None:
         n = NEWS[news_id]  # KeyError -> 404 in the endpoint
         text = f"{n['headline']}. {n['body']}"
-    ev = events.extract_event(text)
-    out = {"event": ev, "graph": None, "sim_no_mitigation": None, "sim_mitigated": None,
+    try:
+        ev = events.extract_event(text)
+    except Exception:  # LLM down or malformed answer: the demo must keep working
+        ev = events.keyword_event(text)
+    out ={"event": ev, "graph": None, "sim_no_mitigation": None, "sim_mitigated": None,
            "alternatives": [], "emails": [], "assumptions": ASSUMPTIONS}
     sid = ev["company_id"]
     if not ev["relevant"] or sid not in SUPPLIERS:
@@ -72,9 +78,12 @@ def analyze(news_id: str | None = None, text: str | None = None, weeks: float | 
     w = weeks if weeks is not None else ev["weeks"]
     no_mit = sim.simulate(sid, w, mitigate=False, data=DATA)
     g = graph.get_graph([sid])
-    alts = alternatives(sid, {p["material"] for p in no_mit["affected_paths"]} or set(ev["materials"]))
-    emails = [{"supplier_id": a["supplier_id"], "material": a["material"],
-               **mail_draft.draft_email(a["supplier_id"], a["material"], w, {"event": ev})} for a in alts[:3]]
+    hit_nodes = {n["id"] for n in g["nodes"] if n["affected"]}
+    alts = alternatives(sid, {p["material"] for p in no_mit["affected_paths"]} or set(ev["materials"]), hit_nodes)
+    top = [a for a in alts if not a["upstream_risk"]][:3]
+    with ThreadPoolExecutor(3) as pool:  # mail_draft may call an LLM: draft the 3 e-mails in parallel
+        drafts = pool.map(lambda a: mail_draft.draft_email(a["supplier_id"], a["material"], w, {"event": ev}), top)
+        emails = [{"supplier_id": a["supplier_id"], "material": a["material"], **d} for a, d in zip(top, drafts)]
     inferred = [f"Inferred (unverified) link used: {e['src']} -> {e['dst']} {e['material']} "
                 f"share {e['share']:.0%} ({e.get('evidence', 'no evidence')})"
                 for e in g["edges"] if e["affected"] and not e["verified"]]
