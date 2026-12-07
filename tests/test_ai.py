@@ -8,6 +8,7 @@ from datetime import date, timedelta
 from unittest import mock
 
 os.environ.pop("OPENAI_API_KEY", None)
+os.environ.pop("WEATHER_DEMO", None)
 
 import sim  # noqa: E402
 from backend import events  # noqa: E402
@@ -236,7 +237,7 @@ class Weather(unittest.TestCase):
             r = self.w.get_risk(51.2, 4.4)
         self.assertIsInstance(r, list)
         self.assertTrue(r)
-        self.assertTrue(all(set(x) == {"alert", "value", "date"} for x in r))
+        self.assertTrue(all(set(x) == {"alert", "value", "date", "source"} and x["source"] == "open-meteo" for x in r))
         self.assertIs(self.w.site_alerts, self.w.get_risk)
 
     def test_offline_without_cache(self):
@@ -264,6 +265,23 @@ class Weather(unittest.TestCase):
             self.assertEqual(self.w.alerts(51.2, 4.4)[0], "open-meteo")
         get.assert_not_called()
 
+    def test_demo_mode_adds_one_illustrative_alert(self):
+        from backend import api
+        with self.offline(), mock.patch.dict(os.environ, {"WEATHER_DEMO": "1"}):
+            self.assertEqual(self.w.site_alerts(50.94, 6.96), [])  # other sites: nothing invented
+            demo = self.w.site_alerts(*self.w.DEMO_SITE)
+            r = api.analyze("N1")
+        self.assertEqual(len(demo), 1)
+        self.assertEqual(demo[0]["source"], "illustrative")
+        self.assertIn("ILLUSTRATIVE", demo[0]["alert"])
+        self.assertGreater(demo[0]["value"], self.w.STRONG_WIND_GUST_KMH)
+        self.assertEqual([(x["supplier_id"], x["source"]) for x in r["weather"]], [(self.w.DEMO_SUPPLIER, "illustrative")])
+
+    def test_demo_off_by_default(self):
+        for val in ("", "0", "false"):
+            with self.subTest(val), self.offline(), mock.patch.dict(os.environ, {"WEATHER_DEMO": val}):
+                self.assertEqual(self.w.site_alerts(*self.w.DEMO_SITE), [])
+
     def test_analyze_serves_weather_for_affected_suppliers(self):
         from backend import api
         self.DAILY = dict(self.DAILY, time=[str(date.today() + timedelta(days=i)) for i in range(3)])
@@ -271,7 +289,7 @@ class Weather(unittest.TestCase):
             r = api.analyze("N1")
         self.assertTrue(r["weather"])
         self.assertIn("S11", {x["supplier_id"] for x in r["weather"]})
-        self.assertTrue(all(set(x) == {"supplier_id", "name", "alert", "value", "date"} for x in r["weather"]))
+        self.assertTrue(all(set(x) == {"supplier_id", "name", "alert", "value", "date", "source"} for x in r["weather"]))
         with self.offline():
             self.w._offline_until = 0.0
             with mock.patch.object(self.w, "CACHE_FILE", os.path.join(self.tmp.name, "empty.json")):
