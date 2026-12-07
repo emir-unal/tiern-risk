@@ -170,7 +170,7 @@ def _summary(question: str, f: dict) -> str | None:
     text = j.get("answer") if j else None
     if not isinstance(text, str) or not text.strip():
         return None
-    allowed = set(NUM.findall(ctx + question))
+    allowed = set(NUM.findall(ctx))  # facts only: a number typed in the question is not evidence
     return text.strip() if set(NUM.findall(text)) <= allowed else None  # a new number = hallucination: drop
 
 
