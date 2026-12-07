@@ -1,7 +1,7 @@
 """Supply Chain Risk Command Center. Owner: D.  Run from the repo root: streamlit run app/app.py
 Reads the REST API (API_URL, default http://localhost:8000); if it is down, runs the backend in-process.
 Displays only what /analyze returns: no business numbers are computed here. Optional response fields
-(scenario_table, sensitivity, weather, prices, stock_t_by_day) are shown when present, hidden otherwise.
+(scenario_table, sensitivity, weather, prices, stock_t_by_day, recommendation) are shown when present, hidden otherwise.
 """
 import os
 import sys
@@ -142,7 +142,7 @@ with st.sidebar:
     st.badge("API online" if online else "API offline · in-process", color="green" if online else "orange")
     st.badge(f"Extraction: {method}", color="blue" if method == "LLM" else "gray")
     if res.get("weather") or res.get("prices"):
-        st.subheader("External alerts")
+        st.subheader("External signals")
         for key, title in (("weather", "Weather"), ("prices", "Prices")):
             if res.get(key):
                 st.caption(title)
@@ -240,6 +240,8 @@ else:
                                    for k, v in a["inventory_coverage_days"].items()]), hide_index=True)
 
     section("mitigation")
+    if res.get("recommendation"):
+        st.info(f"**Recommendation:** {res['recommendation']}", icon="✅")
     st.markdown("**Alternative suppliers**")
     if alts:
         df = pd.DataFrame(alts).assign(material=lambda d: d["material"].map(short),
