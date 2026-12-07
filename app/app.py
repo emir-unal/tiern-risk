@@ -384,7 +384,11 @@ CSS = """<style>
 .deck-tooltip{transform:none!important;top:auto!important;left:auto!important;right:8px;bottom:36px}  /* map: info box in the empty south-east corner, never cut off */
 [class*="st-key-panel_"]{background:#fff;border:1px solid var(--border);border-radius:6px;padding:.5rem .9rem .35rem;gap:.3rem}
 .st-key-runway_head [data-testid="stButtonGroup"] button{min-height:1.9rem;padding:.1rem .7rem}
-.hov{border-bottom:1px dotted var(--muted);cursor:help}
+.hov{position:relative;white-space:nowrap;border-bottom:1px dotted var(--muted);cursor:help}
+.hov .tip{display:none;position:absolute;left:50%;transform:translateX(-50%);top:calc(100% + 4px);z-index:20;width:max-content;
+  max-width:22rem;white-space:normal;padding:.35rem .6rem;border-radius:6px;background:var(--text);color:#fff;font-size:.78rem;
+  line-height:1.5;box-shadow:0 4px 12px rgba(16,24,40,.18)}
+.hov:hover .tip{display:block}
 /* product trace tree */
 .tree{font-size:.88rem;line-height:1.55}
 .tree details>summary{cursor:pointer;list-style-position:outside;margin-left:1rem}
@@ -627,9 +631,10 @@ def evidence() -> None:
 
 
 def hits(products: list[str]) -> str:
-    """HTML "can hit 5 of our 7 products", the product names on hover (ids from the API, shown by name, counted only)."""
-    names = ", ".join(NAMES.get(p, p) for p in products)
-    return (f'<span class="hov" title="{esc(names)}">can hit {len(products)} of our {len(PRODUCTS)} products</span>'
+    """HTML "can hit 5 of our 7 products"; hovering lists the products by name (ids from the API). A CSS hint, not a
+    title attribute: browsers show those late or not at all."""
+    tip = "<br>".join(esc(NAMES.get(p, p)) for p in products)
+    return (f'<span class="hov">can hit {len(products)} of our {len(PRODUCTS)} products<span class="tip">{tip}</span></span>'
             if products else "")
 
 
