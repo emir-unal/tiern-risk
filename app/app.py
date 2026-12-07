@@ -7,6 +7,7 @@ and the affected chain fit one screen; the figures behind them sit in "Details" 
 Layout only: the runway's grey band and the end of its red bar follow the CONTRACT rule "supply is lost on days
 [onset, onset + weeks*7)"; no figure is printed from them.
 """
+import math
 import os
 import re
 import sys
@@ -270,14 +271,14 @@ def dot(g: dict, disrupted: str, alts: dict[str, str], focus: bool = False) -> s
     return "\n".join(out + ["}"])
 
 
-def legend(alternative: bool = True) -> None:
+def legend(alternative: bool = True, hover: str | None = None) -> None:
     boxes = [(RED, "stopped supplier"), (AMBER, "hit by the outage")]
     boxes += [(GREEN, "can step in (alternative)")] if alternative else []
     st.html('<div class="legend">' + "".join(f'<span><span class="dot" style="border-color:{c};background:{TINT[c]}">'
                                             f"</span>{t}</span>" for c, t in boxes + [(GREY, "not affected")])
             + '<span><span class="ln"></span>confirmed link</span>'
               '<span><span class="ln dashed"></span>not confirmed (estimated)</span>'
-              "<span>Hover a box or a line for details.</span></div>")
+              f"<span>{hover or 'Hover a box or a line for details.'}</span></div>")
 
 
 def table(data) -> pd.DataFrame | None:
@@ -385,6 +386,7 @@ CSS = """<style>
 .dot{display:inline-block;width:.6rem;height:.6rem;border-radius:2px;border:1.5px solid;margin-right:.3rem;vertical-align:-.05em}
 .ln{display:inline-block;width:1.3rem;border-top:1.5px solid var(--muted);margin-right:.3rem;vertical-align:middle}
 .ln.dashed{border-top-style:dashed}
+.deck-tooltip{transform:none!important;top:auto!important;left:auto!important;right:8px;bottom:36px}  /* map: info box in the empty south-east corner, never cut off */
 [class*="st-key-panel_"]{background:#fff;border:1px solid var(--border);border-radius:6px;padding:.5rem .9rem .35rem;gap:.3rem}
 .st-key-runway_head [data-testid="stButtonGroup"] button{min-height:1.9rem;padding:.1rem .7rem}
 /* chips (signals) */
@@ -1055,6 +1057,60 @@ with st.container(key="panel_runway"):
 
 
 # ---------- 4. supply chain: the affected path only, the full network on demand ----------
+def site_map():
+    """Suppliers and plants on a map. Hover a circle: the site, its role and what this event does there (sim, graph,
+    alternatives and weather from the API, nothing computed)."""
+    import pydeck as pdk  # ships with Streamlit (st.map draws with it too)
+    lines = {}
+    for k in a["inventory_coverage_days"]:  # plant: when each material runs out, no action
+        p, m = k.split("/")
+        d = a["first_shortage_day"].get(k)
+        lines.setdefault(p, []).append(f"{mshort(m)}: runs out on day {d} if we do nothing" if d is not None
+                                       else f"{mshort(m)}: stock lasts")
+    passes, kind = {}, {n["id"]: n["type"] for n in res["graph"]["nodes"]}
+    for e in res["graph"]["edges"]:
+        if e["affected"] and kind.get(e["src"]) == "supplier" and e["dst"] in NAMES:
+            passes.setdefault(e["src"], {}).setdefault(NAMES[e["dst"]], []).append(mshort(e["material"]))
+    for s, to in passes.items():
+        lines.setdefault(s, []).append("Passes it on: " + "; ".join(f"{and_list(list(dict.fromkeys(m)))} to {d}"
+                                                                    for d, m in to.items()))
+    steps = {}
+    for x in alts:
+        steps.setdefault(x["supplier_id"], []).append(f"{mshort(x['material'])} in {x['ready_in_days']} days")
+    for i, s in steps.items():
+        lines.setdefault(i, []).append("Can step in: " + ", ".join(s))
+    for x in res.get("weather") or []:
+        tag = " (illustrative)" if x.get("source") == "illustrative" else ""
+        lines.setdefault(x["supplier_id"], []).append(f"Weather: {x['alert']} · {day_month(x.get('date'))}{tag}")
+    rows = []
+    for n in res["graph"]["nodes"]:
+        if n.get("lat") is None:
+            continue
+        i = n["id"]
+        if i == ev["company_id"]:
+            c, head = RED, [f"STOPPED for {a['weeks']:g} weeks", f"News: {gist}"]
+        elif n["affected"]:
+            c, head = AMBER, [f"Hit by the {ev['company_name']} outage"]
+        else:
+            c, head = (GREEN if i in steps else "#9CA3AF"), ["Not affected by this event"]
+        rows.append({"lat": n["lat"], "lon": n["lon"], "z": [RED, AMBER, GREEN].index(c) if c in (RED, AMBER, GREEN) else 3,
+                     "rgb": [int(c[j:j + 2], 16) for j in (1, 3, 5)],
+                     "name": n["name"], "role": kind_of(n), "body": "\n".join(head + lines.get(i, []))})
+    pts = pd.DataFrame(rows).sort_values("z", ascending=False)  # red drawn last, on top
+    layer = pdk.Layer("ScatterplotLayer", pts, get_position=["lon", "lat"], get_fill_color="rgb", get_radius=25000,
+                      radius_min_pixels=6, radius_max_pixels=16, stroked=True, get_line_color=[255, 255, 255],
+                      line_width_min_pixels=1.5, pickable=True, auto_highlight=True)
+    tip = {"html": "<b>{name}</b> · {role}<br/>{body}",  # Streamlit escapes the values; pre-line keeps the line breaks
+           "style": {"backgroundColor": "#fff", "color": TEXT, "fontSize": "12px", "maxWidth": "340px", "whiteSpace": "pre-line",
+                     "border": "1px solid #D0D5DD", "borderRadius": "6px", "padding": "6px 8px"}}
+    merc = [math.degrees(math.log(math.tan(math.pi / 4 + math.radians(x) / 2))) for x in (pts["lat"].min(), pts["lat"].max())]
+    zoom = math.log2(360 / 512 * min(340 / max(merc[1] - merc[0], 1), 400 / max(pts["lon"].max() - pts["lon"].min(), 1)))
+    view = pdk.ViewState(longitude=(pts["lon"].min() + pts["lon"].max()) / 2, zoom=zoom,  # every site in a 420 px map
+                         latitude=math.degrees(2 * math.atan(math.exp(math.radians(sum(merc) / 2))) - math.pi / 2))
+    st.pydeck_chart(pdk.Deck(layers=[layer], initial_view_state=view,
+                             map_provider="carto", map_style=pdk.map_styles.CARTO_LIGHT, tooltip=tip), height=420)
+
+
 def chain() -> str:
     """Graphviz DOT of the affected chains (sim affected_paths), left to right: stopped supplier → … → our plants →
     the pipe each plant loses (red) or keeps making (green). Dashed arrow + "not confirmed": an inferred link."""
@@ -1119,14 +1175,12 @@ with st.container(key="panel_chain"):
                               help="Off: also show the suppliers, plants and products the event does not reach")
             st.space("stretch")
             view = st.segmented_control("View", ["Diagram", "Map"], default="Diagram", required=True,
-                                        label_visibility="collapsed")
+                                        label_visibility="collapsed", key="net_view")
         if view == "Map":
-            pts = pd.DataFrame([x for x in res["graph"]["nodes"] if x.get("lat") is not None])
-            pts["color"] = [RED if i == ev["company_id"] else AMBER if f else "#9CA3AF" for i, f in zip(pts["id"], pts["affected"])]
-            st.map(pts, latitude="lat", longitude="lon", color="color", size=25000, height=420)
+            site_map()
         else:
             st.graphviz_chart(dot(res["graph"], ev["company_id"], alt_name, focus), width="stretch", height=480)
-        legend()
+        legend(hover="Hover a circle for what the event does there." if view == "Map" else None)
 
 
 with st.expander("Details: the figures behind the runway and the outage lengths", key="details"):

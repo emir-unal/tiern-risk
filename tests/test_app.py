@@ -2,6 +2,7 @@
 Offline: API_URL points at a closed port, so the page runs the backend in-process (its fallback);
 no OpenAI key, no Neo4j, weather/prices modules hidden as in test_api.py."""
 import html
+import json
 import os
 import re
 import sys
@@ -249,6 +250,23 @@ class DashboardTest(unittest.TestCase):
                          sum(not x["verified"] for m in t["materials"] for x in m["links"]))
         self.set("selectbox", "trace_PE100-110", "PVC-SW-160")
         self.assertIn("The current event does not reach this product.", self.page())
+
+    def test_map_hover_says_what_the_event_does(self):
+        r = api.analyze(news_id="N1", weeks=4)
+        self.set("segmented_control", "net_view", "Map")
+        deck = self.at.get("deck_gl_json_chart")[0].proto
+        self.assertIn("<b>{name}</b> · {role}", json.loads(deck.tooltip)["html"])
+        tips = {d["name"]: d["body"] for d in json.loads(deck.json)["layers"][0]["data"]}
+        self.assertEqual(len(tips), sum(n["lat"] is not None for n in r["graph"]["nodes"]))  # every site, none cut off
+        self.assertTrue(tips["Polyvest Petrochemicals"].startswith(
+            "STOPPED for 4 weeks\nNews: Polyvest Petrochemicals halts Antwerp polyolefin site"))
+        day = r["sim_no_mitigation"]["first_shortage_day"]["P_HAM/M_PE100"]
+        self.assertIn(f"Hit by the Polyvest Petrochemicals outage\nPE100: runs out on day {day} if we do nothing",
+                      tips["Werk Hamm"])
+        ready = {x["material"]: x["ready_in_days"] for x in r["alternatives"] if x["supplier_id"] == "S08"}
+        self.assertIn(f"Can step in: PP in {ready['M_PP']} days, PE100 in {ready['M_PE100']} days",
+                      tips["Gulf Polymers Trading"])
+        self.assertEqual(tips["Nordlyst Polyolefins"], "Not affected by this event")
 
 
 if __name__ == "__main__":
