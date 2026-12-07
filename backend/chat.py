@@ -66,8 +66,7 @@ def main_supplier(mats: set) -> str | None:
 
 
 def _weeks(q: str):
-    w, d = events.WEEKS.search(q), events.DAYS.search(q)
-    return events._num(w.group(1)) if w else events._num(d.group(1)) / 7 if d else None
+    return events.duration_weeks(q)
 
 
 def parse(q: str) -> dict | None:

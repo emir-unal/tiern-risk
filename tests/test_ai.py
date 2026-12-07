@@ -303,6 +303,52 @@ class Prices(unittest.TestCase):
         self.assertEqual(r["weather"], [])  # offline, no cache
 
 
+class KeywordPhrasings(unittest.TestCase):
+    """Custom text a jury may type: English/German names, event words and durations (keyword fallback, no LLM)."""
+    RELEVANT = [
+        ("Force majeure declared by Polyvest Petrochemicals in Antwerp for two weeks", "S11", 2),
+        ("Brand bei Rhine Crackers in Rotterdam: Anlage steht zwei Wochen still", "S16", 2),
+        ("Polyvest Petrochemicals files for insolvency; production stopped for a month", "S11", 4.33),
+        ("Streik bei Baltic Refinery in Danzig, Produktion für 14 Tage unterbrochen", "S17", 2),
+        ("Fire at Nordlyst Polyolefins Stenungsund plant, outage of 14 days", "S12", 2),
+        ("Rhein Polymer Handel Köln: Lager nach Hochwasser drei Wochen geschlossen", "S01", 3),
+        ("Strike at Baltic Compounds in Gdansk expected to last a month", "S02", 4.33),
+        ("Vinylis Chemicals meldet Insolvenz, Werk Schkopau steht für zwei Wochen still", "S13", 2),
+        ("Explosion at Carbonex Hanau; restart expected in 3 weeks", "S14", 3),
+        ("Polyvest: Feuer im Werk Antwerpen, Stillstand vier Wochen", "S11", 4),
+        ("Polyvest Petrochemicals Antwerpen: Produktion wegen Störung für 10 Tage gestoppt", "S11", 1.43),
+    ]
+    NOISE = [
+        "Polyvesta Foods recalls yoghurt for two weeks after fire",  # look-alike name
+        "Floods in Silesia close roads for two weeks",  # region = first word of 'Silesia Resins'
+        "Baltic Sea storm: ferries stop for a week",
+        "Rhine water level low, barges stop for three weeks",
+        "Polyvest still produces normally despite rumours",  # English 'still' is not a standstill
+        "Streik bei Polyvest Petrochemicals nach drei Tagen beendet",  # under one week
+    ]
+
+    def test_relevant_phrasings(self):
+        for text, sid, weeks in self.RELEVANT:
+            with self.subTest(text):
+                ev = events.extract_event(text)
+                self.assertTrue(ev["relevant"])
+                self.assertEqual(ev["company_id"], sid)
+                self.assertAlmostEqual(ev["weeks"], weeks, places=2)
+
+    def test_noise_phrasings(self):
+        for text in self.NOISE:
+            with self.subTest(text):
+                self.assertFalse(events.extract_event(text)["relevant"])
+
+    def test_duration_parser(self):
+        cases = {"two weeks": 2, "a month": 52 / 12, "14 days": 2, "zwei Wochen": 2, "eine Woche": 1,
+                 "1,5 Wochen": 1.5, "zehn Tage": 10 / 7, "no duration here": None}
+        for text, weeks in cases.items():
+            with self.subTest(text):
+                got = events.duration_weeks(text)
+                self.assertTrue(got == weeks if weeks is None else abs(got - weeks) < 1e-9, got)
+
+
 class NewsFeed(unittest.TestCase):
     def setUp(self):
         from backend import news_feed
