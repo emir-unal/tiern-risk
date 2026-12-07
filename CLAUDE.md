@@ -78,12 +78,14 @@ recommendation: str|null = "Order from Gulf Polymers Trading (S08): 307 t PE100 
                 242 t PE100 + 54 t PP, ready in 10 days. This cuts the lost margin from €394,023 to €50,582 (€343,441 avoided)
                 for €64,954 extra purchasing cost; remaining shortage from P_HAM/M_PE100 day 38."
                 # no LLM: tons = sim_mitigated.mitigation_volumes_t, days = alternatives.ready_in_days, € = sim totals;
-                # suppliers by ready day; flags "(needs qualification)" / "(upstream risk ...)"; null if not relevant
+                # suppliers by ready day; flags "(needs qualification)" / "(upstream risk ...)"; null if not relevant.
+                # No production loss: "No production loss and no safety-stock breach expected ..." or, if safety stock
+                # is breached, the top-up order and its cost (or "watch stock levels" when no alternative exists)
 ```
 Sources of the optional fields (A): `weather.site_alerts(lat:float, lon:float)->[{"alert":str,"value":float,"date":str}]`,
 called per affected supplier (C adds supplier_id/name); `prices.price_alerts()->[{"material","price_eur_t","change_pct","alert"}]`.
 C calls both only if the module exists, in a thread pool with try/except and a 4 s budget: they can never break `/analyze`.
-Errors: unknown `news_id` → 404; neither `news_id` nor `text` → 422; any other failure in `/analyze` → 500 `"analyze failed: <Exception>: <msg>"`. `POST /simulate` unknown `supplier_id` → 404.
+Errors: unknown `news_id` → 404; neither `news_id` nor a non-blank `text` → 422; `weeks` not in (0, 52] (or NaN) → 422 (also `/simulate`); any other failure in `/analyze` → 500 `"analyze failed: <Exception>: <msg>"`. `POST /simulate` unknown `supplier_id` → 404.
 
 `POST /chat {"question": str}` → `{"answer": str, "evidence": [str]}` = `chat.answer(question:str)` (A). Answer only from graph/sim/CSV
 results; anything else → say "unknown". `evidence` = where each figure came from, e.g. `["sim.simulate('S11', 4, mitigate=False)",
