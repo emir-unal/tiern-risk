@@ -807,7 +807,7 @@ class AgentFixes(unittest.TestCase):
     def test_ask_matches_the_card(self):
         from backend import api
         for sid, name in (("S11", "Polyvest Petrochemicals"), ("S01", "Rhein Polymer Handel")):
-            with self.subTest(sid), mock.patch.object(api, "extras", lambda g, m: ([], [])):
+            with self.subTest(sid), mock.patch.object(api, "extras", lambda g, m: ([], [], [])):
                 card = api.analyze(text=f"Fire at {name}: production stopped for 4 weeks.", weeks=4)
                 self.assertEqual(card["event"]["company_id"], sid)
                 no, mit = card["sim_no_mitigation"], card["sim_mitigated"]
