@@ -106,7 +106,7 @@ class N1Polyvest(unittest.TestCase):
 
     def test_recommendation_uses_only_sim_and_alternative_figures(self):
         rec, no, mit = self.r["recommendation"], self.r["sim_no_mitigation"], self.r["sim_mitigated"]
-        self.assertTrue(rec.startswith("Order from Gulf Polymers Trading (S08): 307 t PE100 + 201 t PP, ready in 9 days"))
+        self.assertTrue(rec.startswith("Order from Gulf Polymers Trading (S08): 297 t PE100 + 195 t PP, ready in 9 days"))
         for n in (no["total_lost_margin_eur"], mit["total_lost_margin_eur"], mit["mitigation_extra_cost_eur"],
                   no["total_lost_margin_eur"] - mit["total_lost_margin_eur"]):
             self.assertIn(f"€{n:,}", rec)

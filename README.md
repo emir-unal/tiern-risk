@@ -6,7 +6,7 @@ supply graph to our plants and products, and simulates day by day when stock run
 and margin is lost over 2, 4 or 8 weeks, with and without mitigation. It then ranks alternative suppliers, recommends an
 order (who, how many tons, ready when, what it costs, what it saves) and drafts the RFQ e-mails. In the demo case (N1,
 a 4-week outage at a Tier-2 polymer producer) the first shortage hits on **day 26** and mitigation cuts the lost margin
-from **€394,023 to €50,582** for €64,954 of extra spot buying. Every figure comes from a deterministic simulation; the
+from **€365,367 to €39,725** for €62,754 of extra spot buying. Every figure comes from a deterministic simulation; the
 LLM only reads and writes text.
 
 > **All companies, plants and figures are synthetic** (`gen_data.py`). E-mails are drafts only, never sent.
@@ -21,7 +21,7 @@ news text ──▶ event extraction ──▶ supply graph ──▶ simulation
 | Step | What happens |
 |---|---|
 | Event extraction | `{relevant, company, materials, weeks, confidence, rationale}`. Short or unrelated news (one-day strike, snow warning, a company outside our network) is filtered as a false alarm, with the reason shown. |
-| Graph | 21 suppliers (Tier 1–3), 2 plants, 7 products, 34 supply links. The impact trace runs as Cypher on Neo4j, or on the CSVs when Neo4j is absent or slow; both give the identical graph (`tests/test_graph.py`). |
+| Graph | 21 suppliers (Tier 1–3), 2 plants, 7 products and the 7 materials in their bill of materials; 34 supply links. A product can be traced back to its materials and suppliers. The impact trace runs as Cypher on Neo4j, or on the CSVs when Neo4j is absent or slow; both give the identical graph (`tests/test_graph.py`). |
 | Simulation | For each plant/material pair: when the loss reaches the plant (lead time + buffer at each tier), stock coverage, first safety-stock breach, first shortage, lost metres per product, lost revenue and margin; with mitigation, spot purchases from alternatives within their spare capacity, lead time and qualification time. |
 | Alternatives | Every supplier that can deliver the affected materials, ranked by `ready_in_days` (lead + qualification), then price; `upstream_risk` flags an alternative that itself depends on the disrupted company. |
 | Recommendation + e-mails | One sentence built from the sim and the alternatives table only (no LLM, no invented numbers); one RFQ draft per supplier for the top 3 suppliers without upstream risk. |
@@ -34,7 +34,7 @@ The REST contract (`POST /analyze`, `/simulate`, `/chat`, `GET /graph`, `/news`,
   public report), 3 are inferred (customs/shipping data, trade press). Inferred links are drawn dashed, and every inferred
   link that carries loss in a scenario is listed as an assumption.
 - **Sensitivity check.** The unmitigated loss is simulated twice: with the inferred links and with verified links only. For N1,
-  €298,791 of the €394,023 lost margin rests on verified links; **€95,232 depends on the unverified Polyvest → Baltic
+  €279,581 of the €365,367 lost margin rests on verified links; **€85,786 depends on the unverified Polyvest → Baltic
   Compounds link**, so a buyer knows which part to confirm first.
 - **No invented figures.** The LLM never produces a number: the recommendation is a template over sim results, an LLM-polished
   e-mail is discarded if any figure differs from the template, and a chat summary with a number not in the facts is dropped. Tests check that every figure in the
@@ -65,7 +65,7 @@ The REST contract (`POST /analyze`, `/simulate`, `/chat`, `GET /graph`, `/news`,
 ```bash
 ./run.sh              # creates .venv, installs requirements, starts API :8000 + dashboard :8501, opens the browser
 ./run.sh --offline    # same, ignoring .env: keyword extraction, CSV graph
-.venv/bin/python -m unittest    # 75 tests, offline (the Neo4j parity test runs only if Aura is reachable)
+.venv/bin/python -m unittest    # 77 tests, offline (the Neo4j parity test runs only if Aura is reachable)
 ```
 Needs Python 3.11+ (macOS: `brew install python@3.12`). Other ports: `API_PORT=8010 UI_PORT=8511 ./run.sh`.
 Logs: `.venv/logs/`. Manual start: `.venv/bin/uvicorn backend.api:app --port 8000` and
