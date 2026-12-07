@@ -349,6 +349,9 @@ class KeywordPhrasings(unittest.TestCase):
         ("Explosion at Carbonex Hanau; restart expected in 3 weeks", "S14", 3),
         ("Polyvest: Feuer im Werk Antwerpen, Stillstand vier Wochen", "S11", 4),
         ("Polyvest Petrochemicals Antwerpen: Produktion wegen Störung für 10 Tage gestoppt", "S11", 1.43),
+        ("Nordlyst Polyolefins suspends production at Stenungsund for three weeks", "S12", 3),
+        ("Production suspended at Carbonex Hanau for two weeks after a fault", "S14", 2),
+        ("Vinylis Chemicals hat die Produktion in Schkopau für drei Wochen eingestellt", "S13", 3),
     ]
     NOISE = [
         "Polyvesta Foods recalls yoghurt for two weeks after fire",  # look-alike name
