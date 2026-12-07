@@ -29,14 +29,16 @@ event: {                                   # always present
   company_id: str|null = "S11"   company_name: str = "Polyvest Petrochemicals"
   materials: [str] = ["M_PE100","M_PP"]    weeks: float = 4.0 (0.0 if not relevant)
   confidence: float = 0.5        rationale: str = "Keyword match (no LLM): supplier 'Polyvest Petrochemicals', ..."}
-graph: {nodes: [ {id: str = "S01", name: str = "Rhein Polymer Handel", type: "supplier"|"plant"|"product",
-                  tier: int|null = 1 (null for plant/product), lat: float|null = 50.94, lon: float|null = 6.96 (null for product),
-                  affected: bool = true} ],                                    # N1: 25 nodes (16 supplier, 2 plant, 7 product)
-        edges: [ {src: str = "S11", dst: str = "S02", material: str = "M_PE100", share: float|null = 0.4 (null on plant->product),
-                  verified: bool = false, affected: bool = true, evidence: str = "inferred: customs/shipping data"} ],  # 41 edges
+graph: {nodes: [ {id: str = "S01", name: str = "Rhein Polymer Handel", type: "supplier"|"plant"|"material"|"product",
+                  tier: int|null = 1 (null for plant/material/product), lat: float|null = 50.94,
+                  lon: float|null = 6.96 (null for material/product), affected: bool = true} ],
+                  # N1: 32 nodes (16 supplier, 2 plant, 7 material, 7 product); material affected = short at a plant using it
+        edges: [ {src: str = "S11", dst: str = "S02", material: str = "M_PE100",
+                  share: float|null = 0.4 (null on plant->product and material->product),
+                  verified: bool = false, affected: bool = true, evidence: str = "inferred: customs/shipping data"} ],
+                  # N1: 64 edges = 41 supply + plant->product, and 23 material->product (one per BOM line, "bill of materials")
         source: "neo4j"|"csv" = "neo4j"}   # where the impact trace ran; identical result either way (tests/test_graph.py)
-        # get_graph(ids, materials=True) / GET /graph?disrupted=S11&materials=true also adds type "material" nodes
-        # (tier/lat/lon null) and material -> product BOM edges (share null); /analyze does not, until the dashboard draws them
+        # /analyze calls get_graph(ids, materials=True); GET /graph adds material nodes only with ?materials=true
 sim_no_mitigation, sim_mitigated: {        # identical keys; straight from sim.simulate(company_id, weeks, mitigate)
   disrupted: [str] = ["S11"]   weeks: float = 4.0   mitigation: bool = false | true
   affected_paths: [ {plant: str = "P_HAM", material: str = "M_PE100", via: str = "S01" (Tier-1 supplier),

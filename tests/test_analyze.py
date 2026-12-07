@@ -6,6 +6,7 @@ import os
 import re
 import time
 import unittest
+from collections import Counter
 from unittest import mock
 
 os.environ.pop("OPENAI_API_KEY", None)
@@ -53,6 +54,20 @@ class N1Polyvest(unittest.TestCase):
         self.assertNotIn("PVC-SW-160", hit)
         inferred = {(e["src"], e["dst"]) for e in g["edges"] if e["affected"] and not e["verified"]}
         self.assertEqual(inferred, {("S11", "S02")})
+
+    def test_graph_has_material_nodes_product_to_materials(self):
+        g = self.r["graph"]
+        types = Counter(n["type"] for n in g["nodes"])
+        self.assertEqual(types, {"supplier": 16, "plant": 2, "material": 7, "product": 7})  # CONTRACT: N1 32 nodes
+        bom = [e for e in g["edges"] if e["src"].startswith("M_")]
+        self.assertEqual((len(g["edges"]), len(bom)), (64, 23))  # 41 supply + plant->product, 23 BOM lines
+        self.assertTrue(all(e["evidence"] == "bill of materials" and e["verified"] and e["share"] is None for e in bom))
+        mats = {n["id"]: n for n in g["nodes"] if n["type"] == "material"}
+        self.assertEqual({m for m, n in mats.items() if n["affected"]}, {"M_PE100", "M_PP"})
+        self.assertTrue(all(n["tier"] is None and n["lat"] is None for n in mats.values()))
+        into = {e["src"] for e in bom if e["dst"] == "PE100-110"}
+        self.assertEqual(into, {"M_PE100", "M_MB", "M_PACK"})  # bom.csv
+        self.assertEqual({e["src"] for e in bom if e["dst"] == "PE100-110" and e["affected"]}, {"M_PE100"})
 
     def test_assumptions_fixed_plus_one_per_inferred_edge(self):
         n_inferred = sum(e["affected"] and not e["verified"] for e in self.r["graph"]["edges"])

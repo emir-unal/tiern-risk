@@ -155,7 +155,7 @@ def analyze(news_id: str | None = None, text: str | None = None, weeks: float | 
         return out
     w = weeks if weeks is not None else ev["weeks"]
     no_mit = sim.simulate(sid, w, mitigate=False, data=DATA)
-    g = graph.get_graph([sid])
+    g = graph.get_graph([sid], materials=True)  # material nodes: trace a product back to its materials
     hit_nodes = {n["id"] for n in g["nodes"] if n["affected"]}
     mats = {p["material"] for p in no_mit["affected_paths"]} or set(ev["materials"])
     alts = alternatives(sid, mats, hit_nodes)
