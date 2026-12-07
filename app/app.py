@@ -606,39 +606,36 @@ def evidence() -> None:
                 f'<div class="note">{esc(no_ids(ev["rationale"]))}</div>')
     if not ev["relevant"]:
         return
-    with c1.container(border=True, key="panel_assumptions"):
-        title("Assumptions", "What the simulation takes as given")
-        st.html('<ul class="rows">' + "".join(
-            f'<li>{lbl("Not confirmed", "amber")}{esc(x.removeprefix("Inferred (unverified) link used: ").replace(" -> ", " → "))}</li>'
-            if x.startswith("Inferred") else f"<li>{esc(x)}</li>" for x in map(no_ids, res["assumptions"])) + "</ul>")
-    sens = res.get("sensitivity")
-    if sens:
+    sens = res.get("sensitivity") or {}
+    if {"with_inferred_margin_eur", "verified_only_margin_eur"} <= sens.keys():
         with c2.container(border=True, key="panel_sensitivity"):
-            title("How much rests on links that are not confirmed", "Lost profit if we do nothing")
-            if {"with_inferred_margin_eur", "verified_only_margin_eur"} <= sens.keys():
-                total, conf = sens["with_inferred_margin_eur"], sens["verified_only_margin_eur"]
-                delta = sens.get("delta_margin_eur", 0)
-                if total:  # bar widths only; the labels are the API's figures
-                    st.html(f'<div class="sens"><div class="c" style="width:{conf / total:.1%}">€{conf:,} confirmed</div>'
-                            f'<div class="u" style="width:{delta / total:.1%}">€{delta:,}</div></div>')
-                st.html(stats([("If the unconfirmed links are real", f"€{total:,}", "as simulated"),
-                               ("Confirmed links only", f"€{conf:,}", "unconfirmed links removed"),
-                               ("Rests on unconfirmed links", f"€{delta:,}", f"{sens.get('delta_meters', 0):,} m of pipe")]))
-                links = {}  # "S11->S02 M_PE100" -> {"Polyvest Petrochemicals → Baltic Compounds": ["PE100 granulate", ...]}
-                for x in sens.get("inferred_edges", []):
-                    try:
-                        pair, mat = x.split(" ", 1)
-                        a_, b_ = pair.split("->")
-                        links.setdefault(f"{NAMES.get(a_, a_)} → {NAMES.get(b_, b_)}", []).append(mname(mat))
-                    except ValueError:
-                        links.setdefault(x, [])
-                if links:
-                    st.html('<ul class="rows">' + "".join(
-                        f'<li>{lbl("Not confirmed", "amber")}{esc(k)}' + (f": {esc(', '.join(v))}" if v else "") + "</li>"
-                        for k, v in links.items()) + "</ul>")
-                    st.html('<p class="note">Worth confirming with the supplier: if the link is real, the loss is higher.</p>')
-            else:
-                st.json(sens, expanded=False)
+            title("Confirmed or not?", "Lost profit if we do nothing, split by how sure we are of the supply links")
+            total, conf = sens["with_inferred_margin_eur"], sens["verified_only_margin_eur"]
+            delta = sens.get("delta_margin_eur", 0)
+            if total:  # bar widths only; the figures are the API's
+                st.html(f'<div class="sens"><div class="c" style="width:{conf / total:.1%}"></div>'
+                        f'<div class="u" style="width:{delta / total:.1%}"></div></div>'
+                        f'<div class="legend"><span><span class="sw" style="background:#D0D5DD"></span>'
+                        f'<b>€{conf:,}</b> on confirmed links</span><span><span class="sw" style="background:#FEDF89"></span>'
+                        f'<b>€{delta:,}</b> ({sens.get("delta_meters", 0):,} m of pipe) only if unconfirmed links are real'
+                        f'</span><span>Total €{total:,}</span></div>')
+            links = {}  # "S11->S02 M_PE100" -> {"Polyvest Petrochemicals → Baltic Compounds": ["PE100 granulate", ...]}
+            for x in sens.get("inferred_edges", []):
+                try:
+                    pair, mat = x.split(" ", 1)
+                    a_, b_ = pair.split("->")
+                    links.setdefault(f"{NAMES.get(a_, a_)} → {NAMES.get(b_, b_)}", []).append(mname(mat))
+                except ValueError:
+                    links.setdefault(x, [])
+            if links:
+                st.html('<ul class="rows">' + "".join(
+                    f'<li>{lbl("Not confirmed", "amber")}{esc(k)}' + (f": {esc(', '.join(v))}" if v else "") + "</li>"
+                    for k, v in links.items()) + "</ul>"
+                    '<p class="note">Ask the supplier to confirm: if the link is real, the loss is the higher figure.</p>')
+    with c2.container(border=True, key="panel_assumptions"):
+        title("Assumptions", "What the calculation takes as given")
+        st.html('<ul class="rows">' + "".join(f"<li>{esc(no_ids(x).replace(' (gen_data.py)', ''))}</li>"
+                                              for x in res["assumptions"] if not x.startswith("Inferred")) + "</ul>")
 
 
 def hits(products: list[str]) -> str:

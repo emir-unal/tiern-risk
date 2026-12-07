@@ -32,11 +32,11 @@ def _name(node_id: str) -> str:
 
 ASSUMPTIONS = [
     "All companies, plants and numbers are synthetic (gen_data.py).",
-    "Supply share ratios are taken as the dependency on that supplier.",
-    "Delay until a plant feels the outage = lead_days + the supplier's buffer_days at each tier.",
-    "Alternative suppliers have limited spare capacity (industry-wide shortage).",
-    "PE100/PP need qualification time at a new supplier.",
-    "Plant stock only decreases by the amount of lost input; it is not refilled after the outage.",
+    "A supplier's share is our dependency on it: losing a supplier of 40% of a material loses 40% of it.",
+    "A plant feels the outage only after the transport time plus the stock each supplier holds on the way.",
+    "Alternative suppliers have only limited spare capacity (industry-wide shortage).",
+    "A new PE100 or PP supplier must be approved (qualified) first, which takes time.",
+    "Material lost during the outage is not made up afterwards.",
 ]
 
 MAX_WEEKS = 52  # longest outage the sim runs: /analyze and /simulate reject more, an extracted duration is capped
