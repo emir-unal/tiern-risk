@@ -113,6 +113,9 @@ CSS = """<style>
 .nav a{padding:.35rem .85rem;border-radius:999px;background:#e8efff;color:#1d4ed8;font-size:.85rem;font-weight:500;text-decoration:none}
 .nav a:hover{background:#d6e2ff}
 [data-testid="stMetric"],[data-testid="stVerticalBlockBorderWrapper"]{background:#fff;box-shadow:0 1px 2px rgba(15,23,42,.06)}
+[data-testid="stMetric"]{container-type:inline-size}
+[data-testid="stMetricValue"]{font-size:clamp(1rem,17cqi,2.25rem)}
+:is([data-testid="stMetricLabel"],[data-testid="stMetricDelta"]) :is([data-testid="stMarkdownContainer"],p){white-space:normal}
 </style>"""
 
 
@@ -253,7 +256,7 @@ else:
         st.markdown(f"#### 🚨 Disrupted supplier: {ev['company_name']} ({ev['company_id']})\n"
                     f"Materials **{', '.join(map(short, ev['materials']))}** · outage **{ev['weeks']:g} weeks** · "
                     + (f"location **{ev['location']}** · " if ev.get("location") else "")
-                    + f"extraction confidence **{ev['confidence']:.0%}** · scenario shown: **{weeks} weeks**")
+                    + f"extraction confidence **{ev['confidence']:.0%}** · scenario shown: **{weeks:g} weeks**")
         st.caption(ev["rationale"])
 
     k = st.columns(4)
@@ -264,7 +267,7 @@ else:
     k[2].metric("Lost margin", f"€{a['total_lost_margin_eur']:,}",
                 f"mitigated: €{b['total_lost_margin_eur']:,}", delta_color="off", delta_arrow="off", border=True)
     k[3].metric("Extra mitigation cost", f"€{b['mitigation_extra_cost_eur']:,}",
-                "spot buying from alternatives", delta_color="off", delta_arrow="off", border=True)
+                "spot buying premium", delta_color="off", delta_arrow="off", border=True)
 
     section("graph")
     g_tab, m_tab = st.tabs(["Dependency graph", "Map"])

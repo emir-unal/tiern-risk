@@ -1,6 +1,6 @@
 # Demo script (3 minutes)
 
-Before going on stage: run `./run.sh --demo-weather` (shows one clearly labelled *illustrative* storm alert at Polyvest in the sidebar; plain `./run.sh` shows only the live forecast). It needs `.env` with the OpenAI key and Neo4j login, otherwise the sidebar shows "keyword fallback" and "CSV fallback"; `./run.sh --offline` if the venue network fails. Click through N1 once so the results are cached, then click **Trigger demo event** to reset. The dashboard also works if the API or OpenAI is down.
+Before going on stage: run `./run.sh --demo-weather` (shows one clearly labelled *illustrative* storm alert at Polyvest in the sidebar; plain `./run.sh` shows only the live forecast). It needs `.env` with the OpenAI key and Neo4j login, otherwise the sidebar shows "keyword fallback" and "CSV fallback"; `./run.sh --offline` if the venue network fails. **Warm the cache** (the first analysis online takes 5–6 s; afterwards it is instant): click N1 at 2, 4 and 8 weeks, then N2, N3, N4, then Source → Risk feed → F01, and ask the chat question once. Then click **Trigger demo event** to reset. Restarting `run.sh` empties the cache, so warm it again after any restart. The dashboard also works if the API or OpenAI is down.
 
 Figures below come from the simulation on the synthetic data and may change if the data or `sim.py` changes. Check them in the app before the pitch.
 
