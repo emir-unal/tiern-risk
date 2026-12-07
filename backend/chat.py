@@ -838,8 +838,8 @@ Rules:
   (4) the recommendation (tons, supplier, ready in days); (5) the remaining risk (remaining shortage, inferred links).
 - If the data cannot answer the question (people, companies outside our network, anything no tool returns), say so plainly in
   one sentence that starts with "Our data does not contain". Otherwise do not comment on missing data.
-Format: plain prose in the language of the question (a German question gets a German answer with the same numbers), at most
-5 sentences. No lists, no headings, no "Facts" section and no remarks about these instructions: the app shows the verified
+Format: plain prose in the answer language the system names (same numbers in any language), 3 to 5 sentences, never
+more. No lists, no headings, no "Facts" section and no remarks about these instructions: the app shows the verified
 facts under your answer by itself."""
 # Digits inside identifiers (PE100, S11, M_PE100, SDR11) are names, not figures: the guard skips them.
 GUARD_NUM = re.compile(r"(?<![\w.,])(?<!\w-)\d+(?:[.,]\d+)*")
@@ -947,6 +947,8 @@ def _agent(question: str, t0: float) -> dict:
         msgs.append({"role": "system", "content": f"Resolved by the system, not by you: the question is about {_who(sc['supplier_id'])}"
                                                   f"{' (' + sc['role'] + ')' if sc.get('role') else ''}. Its scenario is simulated "
                                                   "above. Do not simulate any other supplier."})
+    msgs.append({"role": "system", "content": "Answer language: " + ("German (Deutsch)." if de else "English, even if names or "
+                                                                     "tool results contain German words.")})
     while True:
         if left() < MIN_CALL_S:
             limit = "time"

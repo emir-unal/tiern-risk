@@ -803,6 +803,16 @@ class AgentFixes(unittest.TestCase):
         self.assertIn("Fragen Sie nach Baltic Compounds (S02), um zu vergleichen.", rules["answer"].split("\n\n")[0])
         self.assertEqual(agent["steps"][0]["args"], {"supplier_id": "S01", "weeks": 2.0})
 
+    def test_answer_language_is_set_by_code(self):
+        for q, lang in (("Was passiert, wenn Polyvest vier Wochen ausfällt?", "German"),
+                        ("Why is the Rotterdam strike (N2) not a risk for us?", "English"),
+                        ("What if Polyvest cannot deliver for four weeks?", "English")):
+            with self.subTest(q):
+                fake = self.FakeLLM("Werk Hamm runs short on day 26.", "Werk Hamm runs short on day 26.")
+                self.run_agent(q, fake)
+                note = [m["content"] for m in fake.requests[0]["messages"] if m["role"] == "system"][-1]
+                self.assertTrue(note.startswith("Answer language: " + lang), note)
+
     # Problem 3: the Ask tab uses the dashboard card's numbers
     def test_ask_matches_the_card(self):
         from backend import api
