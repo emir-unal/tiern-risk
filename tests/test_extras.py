@@ -8,7 +8,7 @@ from unittest import mock
 
 from backend import api
 
-N1_SUPPLIERS = {"S11", "S01", "S02"}  # affected suppliers for N1
+N1_SITES = {"S11", "S01", "S02", "P_HAM", "P_POZ"}  # affected suppliers and plants for N1
 
 
 def module(**fns):
@@ -33,7 +33,7 @@ class Extras(unittest.TestCase):
         r = analyze_with(module(site_alerts=lambda lat, lon: [alert]),
                          module(price_alerts=lambda: [{"material": "M_PE100", "price_eur_t": 1265.0, "change_pct": 5.4, "alert": "up"},
                                                       {"material": "M_PVC", "price_eur_t": 900.0, "change_pct": 1.0, "alert": "flat"}]))
-        self.assertEqual({w["supplier_id"] for w in r["weather"]}, N1_SUPPLIERS)
+        self.assertEqual({w["supplier_id"] for w in r["weather"]}, N1_SITES)
         self.assertTrue(all(w["name"] and w["alert"] == "heavy snow" for w in r["weather"]))
         self.assertEqual([p["material"] for p in r["prices"]], ["M_PE100"])  # PVC is not affected by N1
 
