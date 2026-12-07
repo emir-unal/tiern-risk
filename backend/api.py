@@ -87,23 +87,34 @@ def _days(d: dict) -> str:
                      for k, v in sorted(d.items(), key=lambda kv: (kv[1], kv[0])))
 
 
-def _orders(mit: dict, alts: list[dict]) -> str:
-    """The sim's spot purchases, one entry per supplier, earliest ready first."""
+def _flags(a: list[dict]) -> str:
+    return (" (needs qualification)" if any(x["needs_qualification"] for x in a) else "") + \
+           (" (upstream risk: fed by the disrupted supplier)" if any(x["upstream_risk"] for x in a) else "")
+
+
+def _orders(mit: dict, alts: list[dict], late_after: float | None = None) -> str:
+    """The sim's spot purchases, one entry per supplier, earliest ready first. With late_after (days): suppliers
+    ready only later are named in one short tail, without tons, as long as at least one supplier is ready in time."""
     alt = {(a["supplier_id"], a["material"]): a for a in alts}
     orders = {}  # supplier -> [(material, t, alternative row)]
     for key, t in sorted(mit["mitigation_volumes_t"].items()):  # sim builds the dict from a set: fix the order
         m, s = key.split("<-")
         if t > 0:
             orders.setdefault(s, []).append((m, t, alt.get((s, m), {})))
-    parts = []
     ready = lambda items: max((x["ready_in_days"] for _, _, x in items if x), default=10**6)  # noqa: E731
-    for s, items in sorted(orders.items(), key=lambda kv: (ready(kv[1]), -sum(t for _, t, _ in kv[1]))):
+    ranked = sorted(orders.items(), key=lambda kv: (ready(kv[1]), -sum(t for _, t, _ in kv[1])))
+    late = [(s, items) for s, items in ranked if late_after is not None and ready(items) > late_after]
+    if len(late) == len(ranked):  # nobody in time: keep the full detail
+        late = []
+    parts = []
+    for s, items in ranked[:len(ranked) - len(late)]:
         a = [x for _, _, x in items if x]
         tons = " + ".join(f"{t:,} t {MATS[m]['name'].split()[0]}" for m, t, _ in items)
         when = f", ready in {max(x['ready_in_days'] for x in a)} days" if a else ""
-        flags = (" (needs qualification)" if any(x["needs_qualification"] for x in a) else "") + \
-                (" (upstream risk: fed by the disrupted supplier)" if any(x["upstream_risk"] for x in a) else "")
-        parts.append(f"{_name(s)}: {tons}{when}{flags}")
+        parts.append(f"{_name(s)}: {tons}{when}{_flags(a)}")
+    if late:
+        a = [x for _, items in late for _, _, x in items if x]
+        parts.append("later, ready only after the outage: " + ", ".join(_name(s) for s, _ in late) + _flags(a))
     return "; ".join(parts)
 
 
@@ -124,7 +135,7 @@ def recommendation(no_mit: dict, mit: dict, alts: list[dict]) -> str:
                 f"€{no_mit['total_lost_margin_eur']:,}; consider customer allocation.")
     saved = no_mit["total_lost_margin_eur"] - mit["total_lost_margin_eur"]
     rest = "remaining shortage: " + _days(mit["first_shortage_day"]) if mit["first_shortage_day"] else "no remaining shortage"
-    return (f"Order from {_orders(mit, alts)}. This cuts the lost margin from €{no_mit['total_lost_margin_eur']:,} "
+    return (f"Order from {_orders(mit, alts, mit['weeks'] * 7)}. This cuts the lost margin from €{no_mit['total_lost_margin_eur']:,} "
             f"to €{mit['total_lost_margin_eur']:,} (€{saved:,} avoided) for €{cost:,} extra purchasing cost; {rest}.")
 
 

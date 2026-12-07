@@ -187,6 +187,14 @@ class EverySupplier(unittest.TestCase):
             with self.subTest(sid=sid, weeks=w):
                 self.assertLessEqual(set(re.findall(r"(?<![\w])\d+(?:,\d{3})*", r["recommendation"])), known)
 
+    def test_recommendation_names_every_supplier_ordered_from(self):
+        for (sid, w), r in self.r.items():
+            if not r["sim_no_mitigation"]["total_lost_meters"]:
+                continue  # no loss: "no extra order needed" (or a top-up order), not the order list checked here
+            ordered = {k.split("<-")[1] for k, t in r["sim_mitigated"]["mitigation_volumes_t"].items() if t > 0}
+            with self.subTest(sid=sid, weeks=w):
+                self.assertTrue(all(api._name(s) in r["recommendation"] for s in ordered))
+
     def test_texts_show_names_not_raw_ids(self):
         """Plant and material ids never appear in user-facing text; a supplier id only in brackets after its name."""
         names = {s["id"]: s["name"] for s in SUPPLIERS}
