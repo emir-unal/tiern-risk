@@ -169,7 +169,8 @@ class EverySupplier(unittest.TestCase):
                     self.assertTrue(rec.startswith("No production loss"))
                     breach = no["first_safety_stock_breach_day"]
                     self.assertEqual("safety stock is breached" in rec, bool(breach))
-                    self.assertTrue(all(f"{k} day {d}" in rec for k, d in breach.items()))
+                    self.assertTrue(all(f"{api._name(k.split('/')[0])} {api._name(k.split('/')[1])} from day {d}" in rec
+                                        for k, d in breach.items()))
                     self.assertEqual(rec.count(" t "), sum(v > 0 for v in r["sim_mitigated"]["mitigation_volumes_t"].values())
                                      if breach else 0)  # top-up order only to protect a breached safety stock
 
@@ -185,6 +186,16 @@ class EverySupplier(unittest.TestCase):
                                            no["total_lost_margin_eur"] - mit["total_lost_margin_eur"])})
             with self.subTest(sid=sid, weeks=w):
                 self.assertLessEqual(set(re.findall(r"(?<![\w])\d+(?:,\d{3})*", r["recommendation"])), known)
+
+    def test_texts_show_names_not_raw_ids(self):
+        """Plant and material ids never appear in user-facing text; a supplier id only in brackets after its name."""
+        names = {s["id"]: s["name"] for s in SUPPLIERS}
+        for (sid, w), r in self.r.items():
+            for text in [r["recommendation"]] + r["assumptions"]:
+                with self.subTest(sid=sid, weeks=w, text=text):
+                    self.assertIsNone(re.search(r"\b[PM]_[A-Z0-9]+", text))
+                    for m in re.finditer(r"\bS\d\d\b", text):
+                        self.assertTrue(text[:m.start()].endswith(f"{names[m.group()]} ("))
 
     def test_emails_one_per_supplier_never_to_the_disrupted_or_exposed(self):
         for (sid, w), r in self.r.items():

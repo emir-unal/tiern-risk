@@ -1,4 +1,5 @@
 """REST orchestration. Owner: C.  Run from the repo root: uvicorn backend.api:app --reload"""
+import csv
 import importlib
 import json
 import os
@@ -19,6 +20,15 @@ SUPPLIERS, ALTS, MATS = DATA[0], DATA[5], DATA[6]
 with open(os.path.join(D, "news_events.json")) as f:
     NEWS = {n["id"]: n for n in json.load(f)}
 FEED = {n["id"]: n for n in news_feed.load_feed()}  # data/news_feed.json, synthetic
+with open(os.path.join(D, "plants.csv")) as f:
+    PLANTS = {r["id"]: r for r in csv.DictReader(f)}
+
+
+def _name(node_id: str) -> str:
+    """Human-readable name for user-facing text: "Werk Hamm", "Gulf Polymers Trading (S08)", "PE100 granulate"."""
+    if node_id in SUPPLIERS:
+        return f"{SUPPLIERS[node_id]['name']} ({node_id})"
+    return (PLANTS.get(node_id) or MATS.get(node_id) or {}).get("name", node_id)
 
 ASSUMPTIONS = [
     "All companies, plants and numbers are synthetic (gen_data.py).",
@@ -71,8 +81,9 @@ def alternatives(disrupted: str, materials: set[str], hit_nodes: set[str]) -> li
 
 
 def _days(d: dict) -> str:
-    """{"P_HAM/M_PE100": 26, ...} -> "P_HAM/M_PE100 day 26, ..." (earliest first)."""
-    return ", ".join(f"{k} day {v}" for k, v in sorted(d.items(), key=lambda kv: (kv[1], kv[0])))
+    """{"P_HAM/M_PE100": 26, ...} -> "Werk Hamm PE100 granulate from day 26, ..." (earliest first)."""
+    return ", ".join(" ".join(map(_name, k.split("/"))) + f" from day {v}"
+                     for k, v in sorted(d.items(), key=lambda kv: (kv[1], kv[0])))
 
 
 def _orders(mit: dict, alts: list[dict]) -> str:
@@ -91,7 +102,7 @@ def _orders(mit: dict, alts: list[dict]) -> str:
         when = f", ready in {max(x['ready_in_days'] for x in a)} days" if a else ""
         flags = (" (needs qualification)" if any(x["needs_qualification"] for x in a) else "") + \
                 (" (upstream risk: fed by the disrupted supplier)" if any(x["upstream_risk"] for x in a) else "")
-        parts.append(f"{SUPPLIERS[s]['name']} ({s}): {tons}{when}{flags}")
+        parts.append(f"{_name(s)}: {tons}{when}{flags}")
     return "; ".join(parts)
 
 
@@ -111,7 +122,7 @@ def recommendation(no_mit: dict, mit: dict, alts: list[dict]) -> str:
         return (f"No alternative supplier can deliver in time: expect a lost margin of "
                 f"€{no_mit['total_lost_margin_eur']:,}; consider customer allocation.")
     saved = no_mit["total_lost_margin_eur"] - mit["total_lost_margin_eur"]
-    rest = "remaining shortage from " + _days(mit["first_shortage_day"]) if mit["first_shortage_day"] else "no remaining shortage"
+    rest = "remaining shortage: " + _days(mit["first_shortage_day"]) if mit["first_shortage_day"] else "no remaining shortage"
     return (f"Order from {_orders(mit, alts)}. This cuts the lost margin from €{no_mit['total_lost_margin_eur']:,} "
             f"to €{mit['total_lost_margin_eur']:,} (€{saved:,} avoided) for €{cost:,} extra purchasing cost; {rest}.")
 
@@ -173,7 +184,7 @@ def analyze(news_id: str | None = None, text: str | None = None, weeks: float | 
         drafts = pool.map(lambda s: mail_draft.draft_email(s, ",".join(top[s]), w, {"event": ev}), top)
         emails = [{"supplier_id": s, "material": top[s][0], "materials": top[s], **d} for s, d in zip(top, drafts)]
     weather, prices = extras(g, mats)
-    inferred = [f"Inferred (unverified) link used: {e['src']} -> {e['dst']} {e['material']} "
+    inferred = [f"Inferred (unverified) link used: {_name(e['src'])} -> {_name(e['dst'])}, {_name(e['material'])}, "
                 f"share {e['share']:.0%} ({e.get('evidence', 'no evidence')})"
                 for e in g["edges"] if e["affected"] and not e["verified"]]
     mit = sim.simulate(sid, w, mitigate=True, data=DATA)
