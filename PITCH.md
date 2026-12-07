@@ -24,11 +24,11 @@ One screen from news to action:
    the N1–N4 radio list.)*
 2. **Analyze N1**: Polyvest Petrochemicals, Antwerp, about 4 weeks, PE100 and PP. We are not a direct customer of Polyvest.
 3. **Impact**: graph Tier-2 → Tier-1 → plants → pipes; the dashed Polyvest → Baltic Compounds link is *inferred*.
-   Hamm has **8 days** of full PE100 cover, first shortage on **day 26**. Without action: **182,356 m** of pipe and
-   **€394,023** margin lost. Slider: 2 weeks 22,156 m, 8 weeks 663,256 m.
+   Hamm has **8 days** of full PE100 cover, first shortage on **day 26**. Without action: **165,181 m** of pipe and
+   **€365,367** margin lost. Slider: 2 weeks 14,202 m, 8 weeks 646,081 m.
 4. **Alternatives and recommendation**: Gulf Polymers and Iberia Resins are ready in 9–10 days, no qualification needed;
-   Adria, Egeus and AsiaPoly need 30–45 days of qualification. Recommendation: 307 t PE100 + 201 t PP from Gulf,
-   242 t PE100 + 54 t PP from Iberia. Loss drops to **19,024 m / €50,582** for **€64,954** extra spot cost.
+   Adria, Egeus and AsiaPoly need 30–45 days of qualification. Recommendation: 297 t PE100 + 195 t PP from Gulf,
+   233 t PE100 + 52 t PP from Iberia. Loss drops to **14,941 m / €39,725** for **€62,754** extra spot cost.
 5. **RFQ draft**: tons and delivery date from the simulation, asks for spot price and fastest lead time. A human sends it.
 6. **Chat**: "What happens if our main supplier of polymer granulate cannot deliver for four weeks?" The answer comes in three parts:
    verified facts, inferred dependencies, assumptions.
@@ -41,7 +41,7 @@ One screen from news to action:
   number not in the simulation output is thrown away, and the template is used instead.
 - **Verified vs inferred**: 31 links verified (contract, supplier declaration, public report), 3 inferred (customs data,
   trade press), drawn dashed and listed as assumptions.
-- **Sensitivity**: of the €394,023 lost margin, **€95,232 depends on the one unverified Polyvest → Baltic link**.
+- **Sensitivity**: of the €365,367 lost margin, **€85,786 depends on the one unverified Polyvest → Baltic link**.
   This tells the buyer exactly which link to confirm first.
 - **Assumptions written down** next to the results (stock not refilled during the outage, fixed supply shares, limited spare capacity).
 
@@ -54,7 +54,7 @@ One screen from news to action:
 
 ### 6. Business value
 - **Weeks of warning**: in N1 the first shortage is on day 26, about three weeks to act after the news.
-- **Avoided loss in the demo case**: lost margin €394,023 → €50,582 (€343,441 avoided) for €64,954 of extra purchasing.
+- **Avoided loss in the demo case**: lost margin €365,367 → €39,725 (€325,642 avoided) for €62,754 of extra purchasing.
 - **Faster procurement**: ranked alternatives with qualification time, RFQ drafts ready in seconds.
 - **Prioritised due diligence**: the sensitivity check shows which unverified link carries the most risk.
 
