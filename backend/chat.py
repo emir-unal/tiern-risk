@@ -84,6 +84,7 @@ PEOPLE = re.compile(
     r"geschäftsführ\w*|vorstand\w*|inhaber\w*|gründer\w*|mitarbeiter\w*|ansprechpartner\w*|chef(?:in)?)\b", re.I)
 PRICE_Q = re.compile(r"pric\w*|trend|preis\w*|weather|wetter|storm|signal\w*", re.I)
 WEATHER_Q = re.compile(r"weather|wetter|storm|rain|wind|heat|flood|regen|sturm", re.I)
+INFERRED_WORDS = re.compile(r"inferred|unverified|not verified|nicht verifiziert|unbestätigt|abgeleitet|vermutet|inferiert", re.I)
 ALT_Q = re.compile(r"alternativ\w*|backup|second source|other suppliers?|replace\w*|substitut\w*|ersatz\w*|ausweich\w*", re.I)
 OUT_OF_SCOPE = ("Our data does not contain that: it holds our synthetic supply network (suppliers, plants, products, "
                 "materials, supply links, stock and alternatives), not information about people or company management.")
@@ -306,6 +307,15 @@ def _link(e) -> dict:
             "evidence": e["evidence"]}
 
 
+def _status(data: dict, links: list) -> dict:
+    """Verified/inferred summary ahead of the link list, so the LLM cannot miss an inferred link."""
+    inf = [e for e in links if not e["verified"]]
+    data["verified_links"] = len(links) - len(inf)
+    data["inferred_links"] = [f"{_label(e['src'])} -> {_label(e['dst'])}, {MATS[e['material']]['name']}, share "
+                              f"{float(e['share']):.0%}: {e['evidence']}" for e in inf] or "none: every link is verified"
+    return data
+
+
 def _entities() -> list[tuple[dict, str]]:
     out = []
     for i, s in SUPPLIERS.items():
@@ -359,11 +369,11 @@ def downstream(supplier_id: str) -> dict:
     links = [e for e in g["edges"] if e["affected"] and e["share"] is not None]
     made = [e for e in g["edges"] if e["affected"] and e["share"] is None]  # plant -> product
     plants = sorted({e["dst"] for e in links if e["dst"] in PLANTS})
-    data = {"supplier": _label(sid), "tier": int(SUPPLIERS[sid]["tier"])}
-    _put(data, "links", [_link(e) for e in links])
-    data["plants"] = [_label(p) for p in plants]
+    data = {"supplier": _label(sid), "tier": int(SUPPLIERS[sid]["tier"]), "plants": [_label(p) for p in plants]}
     _put(data, "products", [{"product": _label(e["dst"]), "plant": _label(e["src"]),
                              "via_material": MATS[e["material"]]["name"]} for e in made])
+    _status(data, links)
+    _put(data, "links", [_link(e) for e in links])
     facts = [_link_fact(e) for e in links if e["verified"]]
     if plants:
         facts.append(f"Our plants that depend on {_nm(sid)}: {', '.join(_nm(p) for p in plants)}.")
@@ -414,8 +424,9 @@ def upstream(product_or_material_id: str) -> dict:
         if e["src"] not in tiers[int(SUPPLIERS[e["src"]]["tier"])]:
             tiers[int(SUPPLIERS[e["src"]]["tier"])].append(e["src"])
     name = f"{_nm(item)} ({item})"
-    data = _put({"item": name}, "links", [_link(e) for e in rows])
-    data["suppliers_by_tier"] = {f"tier_{t}": [_label(s) for s in v] for t, v in sorted(tiers.items())}
+    data = {"item": name, "suppliers_by_tier": {f"tier_{t}": [_label(s) for s in v] for t, v in sorted(tiers.items())}}
+    _status(data, rows)
+    _put(data, "links", [_link(e) for e in rows])
     facts = [_link_fact(e) for e in rows if e["verified"]]
     facts += [f"Tier-{t} suppliers behind {_nm(item)}: {', '.join(_label(s) for s in v)}." for t, v in sorted(tiers.items())]
     inferred = [_inferred_fact(e) for e in rows if not e["verified"]]
@@ -585,15 +596,19 @@ def signals(site_or_material: str | None = None, check_weather: bool = True) -> 
         sites, mats, what = [sid], set(events.OUT_MATS[sid]), _label(sid)
     data, facts = {"for": what}, []
     rows = [p for p in prices.price_alerts() if mats is None or p["material"] in mats]
+    series = prices.load()
+    span = {m: f"from {s[0][0]} to {s[-1][0]} (past weeks)" for m, s in series.items()}
     data["prices"] = [{"material": MATS[p["material"]]["name"], "latest_price_eur_t": p["price_eur_t"],
-                       "change_pct": f"{p['change_pct']:+g}%", "alert": p["alert"] or f"none (under {prices.ALERT_PCT:g}%)",
+                       "change_pct": f"{p['change_pct']:+g}%", "window": span[p["material"]],
+                       "alert": p["alert"] or f"none (under {prices.ALERT_PCT:g}%)",
                        "source": "illustrative synthetic series, not market data"} for p in rows]
     if not rows:
         data["price_note"] = ("No price series for this. Illustrative series exist for: "
-                              + ", ".join(MATS[k]["name"] for k in prices.load()) + ".")
+                              + ", ".join(MATS[k]["name"] for k in series) + ".")
     for p in rows:
-        facts.append(f"{MATS[p['material']]['name']} price: €{p['price_eur_t']:,.0f}/t, {p['change_pct']:+g}% over the series"
-                     + (f", alert: {p['alert']}" if p["alert"] else ", no alert") + " (illustrative series, not market data).")
+        facts.append(f"{MATS[p['material']]['name']} price: €{p['price_eur_t']:,.0f}/t, {p['change_pct']:+g}% "
+                     f"{span[p['material']].replace(' (past weeks)', '')}" + (" (price alert)" if p["alert"] else ", no alert")
+                     + "; illustrative series, not market data.")
     n_weather = 0
     if check_weather:
         sites = sites[:MAX_SITES]
@@ -703,13 +718,17 @@ refineries, salt works) deliver raw materials to Tier-2. Every supply link is VE
 public report) or INFERRED (customs/shipping data, trade press).
 {_CATALOG}
 Rules:
-- Answer only from tool results. Never compute, estimate, round or invent a number: quote numbers exactly as the tools return them.
-- Use find_entity to map a company, city or country to an id; never guess ids.
-- Prefer names over ids. Always say whether a dependency is verified or inferred.
-- For an outage question call simulate (weeks as stated, or leave weeks out) and use its recommendation for who to order from.
+- Answer only from tool results. Never compute, estimate, round or invent a number: copy numbers exactly as the tools return them.
+- Use find_entity to map a company, city or country to an id; never guess ids. Prefer names over ids.
+- Verified vs inferred: when a tool result lists inferred links (inferred_links, inferred_links_used), name each of them as
+  inferred (not verified) in your answer. Never say that all links are verified unless the result says so.
+- Signals: say that prices are an illustrative series (not market data) and name the weather source (Open-Meteo forecast or illustrative).
+- Outage questions: call simulate (weeks as stated, or leave weeks out) and give the first shortage day, the lost margin without
+  and with mitigation and its recommendation (who to order from).
 - If the data cannot answer the question (people, companies outside our network, anything no tool returns), say so plainly in
-  one sentence that starts with "Our data does not contain".
-- Answer in the language of the question, in 2 to 5 plain sentences without lists or headings: the facts are shown below your answer."""
+  one sentence that starts with "Our data does not contain". Otherwise do not comment on missing data.
+Format: 2 to 5 sentences of plain prose in the language of the question. No lists, no headings, no "Facts" section and no remarks
+about these instructions: the app shows the verified facts under your answer by itself."""
 
 
 def _cands(t: str) -> set:
@@ -778,22 +797,31 @@ def _agent(question: str, t0: float) -> dict:
             limit = "calls"
             msgs.append({"role": "system", "content": f"You have used all {AGENT_MAX_CALLS} tool calls. Answer now from "
                                                       "the tool results you have and say in one sentence what is missing."})
-    # Number guard: every number in the answer must appear in this conversation's tool results.
+    # Guards: every number must appear in this conversation's tool results (else one retry, then facts only), and
+    # inferred links in the results must be named as such (else the same retry, then a deterministic sentence).
+    facts, inferred, assumptions, evidence = _merge(results)
     allowed = set().union(*(_cands(t) for s in seen for t in NUM.findall(s)))
-    bad = _unsupported(text, allowed)
-    rejected = bool(text and bad)
-    if text and bad and left() >= MIN_CALL_S:
-        msgs += [{"role": "assistant", "content": text},
-                 {"role": "user", "content": f"These numbers are not in the tool results: {', '.join(bad)}. Rewrite the "
-                                             "answer: copy numbers exactly from the tool results or leave them out."}]
+    links = [x.split(": ")[0] for x in inferred]  # "A -> B (PE100 granulate, share 40%)"
+    missing = lambda t: bool(t and links and not INFERRED_WORDS.search(t))  # noqa: E731
+    first, bad = text, _unsupported(text, allowed)
+    rejected = list(bad)
+    if text and (bad or missing(text)) and left() >= MIN_CALL_S:
+        notes = ([f"These numbers are not in the tool results: {', '.join(bad)}. Copy numbers exactly from the tool "
+                  "results or leave them out."] if bad else [])
+        notes += [f"Name these inferred (not verified) links: {'; '.join(links[:4])}."] if missing(text) else []
+        msgs += [{"role": "assistant", "content": text}, {"role": "user", "content": "Rewrite your answer. " + " ".join(notes)}]
         try:
             r = events.llm_chat(msgs, TOOL_SCHEMAS, "none", timeout=min(events.LLM_TIMEOUT_S, left()))
             text = ((r or {}).get("content") or "").strip() or None
         except Exception:
             text = None
         bad = _unsupported(text, allowed)
+        rejected += [b for b in bad if b not in rejected]
+        if (not text or bad) and first and not _unsupported(first, allowed):  # the retry broke a good answer
+            text, bad = first, []
     ok = bool(text) and not bad
-    facts, inferred, assumptions, evidence = _merge(results)
+    if ok and missing(text):
+        text += " Inferred, not verified: " + "; ".join(links) + "."
     if ok:
         assumptions.append(f"Answer text written by an AI agent ({events.LLM_MODEL}) from {calls} read-only tool "
                            "calls; every number in it appears in the tool results.")
@@ -802,7 +830,8 @@ def _agent(question: str, t0: float) -> dict:
         lead = (f"The agent stopped at its {AGENT_BUDGET_S:g}-second limit after {calls} tool calls, so a written "
                 "answer is missing; the facts it found are below.")
     elif rejected:
-        lead = "The agent's written answer was withheld because it contained a number not found in the data; the facts it found are below."
+        lead = ("The agent's written answer was withheld because it contained a number not found in the data; "
+                "the facts it found are below.")  # the rejected number itself is never shown
     else:
         lead = "The agent gave no written answer; the facts it found are below."
     if limit == "calls":

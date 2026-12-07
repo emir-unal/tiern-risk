@@ -95,9 +95,20 @@ class AgentLoop(unittest.TestCase):
                 self.assertIn("Unknown supplier_id 'S99'", tool[0]["content"])
                 return calls(("downstream", {"supplier_id": "S11"}))
             return final("Polyvest Petrochemicals feeds Werk Hamm and Werk Poznan.")
-        r = run_agent("What depends on supplier S99?", FakeLLM(llm, llm, llm))
+        r = run_agent("What depends on supplier S99?", FakeLLM(llm, llm, llm, llm))
         self.assertEqual([s["summary"].startswith("error") for s in r["steps"]], [True, False])
         self.assertTrue(r["answer"].startswith("Polyvest Petrochemicals feeds"))
+
+    def test_inferred_links_are_always_named(self):
+        text = "Polyvest Petrochemicals feeds both of our plants."
+        fake = FakeLLM(calls(("downstream", {"supplier_id": "S11"})), text, text)
+        r = run_agent("What depends on Polyvest?", fake)
+        self.assertIn("Name these inferred (not verified) links", fake.requests[2]["messages"][-1]["content"])
+        self.assertTrue(r["answer"].startswith(text + " Inferred, not verified: Polyvest Petrochemicals -> Baltic Compounds"))
+        fake = FakeLLM(calls(("downstream", {"supplier_id": "S11"})), text + " The Baltic Compounds link is inferred.")
+        r = run_agent("What depends on Polyvest?", fake)
+        self.assertEqual(len(fake.requests), 2)  # no retry needed
+        self.assertNotIn("Inferred, not verified:", r["answer"].split("\n\n")[0])
 
     def test_invented_number_is_rejected_after_one_retry(self):
         bad = "Without mitigation we lose €999,999 of margin."
