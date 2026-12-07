@@ -10,7 +10,7 @@ You are the integrator. Everyone depends on you; ship the skeleton first, then d
 4. `graph.get_graph([company_id])` for the dependency view.
 5. alternatives = from `data/alternatives.csv` for affected materials (exclude disrupted supplier), annotate: ready_in_days (= lead + qualification), spare capacity, price, `needs_qualification`.
 6. emails = `mail_draft.draft_email` for the top 3 alternatives (concurrently).
-7. assumptions = fixed list (see PLAN.md "Varsayımlar") + any inferred edges used (verified=0) listed explicitly.
+7. assumptions = fixed list (see PLAN.md "Assumptions") + any inferred edges used (verified=0) listed explicitly.
 Return the JSON shape in CLAUDE.md. Also `/simulate`, `/chat`, `/graph`, `/news`, `/health`. CORS open for Streamlit. Response < 3 s when OpenAI calls are mocked.
 **M2 (≤60 min) Sim hardening in `sim.py`** (only you edit it):
 - Add `scenario_table(supplier_id)` → results for weeks 2/4/8 × mitigate on/off in one call (dashboard slider table).

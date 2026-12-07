@@ -1,26 +1,26 @@
-# Prompts (kopyala-yapıştır)
+# Prompts (copy-paste)
 
-## 0) Repo'yu açan kişi (Claude Code, TierN_Project klasöründe)
+## 0) Person who creates the repo (Claude Code, in the TierN_Project folder)
 ```
-Bu klasör bir hackathon projesi (Tier-N Supply Chain Risk). CLAUDE.md ve PLAN.md oku. Sonra: (1) git init, .gitignore (.env, __pycache__, .venv, *.pyc), .env.example (OPENAI_API_KEY, NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD), ilk commit; (2) `gh repo create tiern-risk --private --source=. --push`; (3) 3 takım arkadaşını collaborator olarak ekle (kullanıcı adlarını bana sor). Başka hiçbir şey değiştirme. Sonunda repo URL'sini yaz.
-```
-
-## C) Claude Max sahibi (entegratör)
-```
-Repo'yu clone et. CLAUDE.md, PLAN.md ve SPEC_C_MAX.md'yi oku, ben C paketindeyim. SPEC'teki M0'dan başla; her milestone sonunda commit+push et ve kısa durum yaz. Sadece kendi dosyalarını (backend/api.py, sim.py, tests/, README.md) değiştir; diğer dosyalarda sadece M0'daki stub'ları oluştur.
+This folder is a hackathon project (Tier-N Supply Chain Risk). Read CLAUDE.md and PLAN.md. Then: (1) git init, .gitignore (.env, __pycache__, .venv, *.pyc), .env.example (OPENAI_API_KEY, NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD), first commit; (2) `gh repo create tiern-risk --private --source=. --push`; (3) add 3 teammates as collaborators (ask me for their usernames). Change nothing else. At the end, print the repo URL.
 ```
 
-## A) Olay + LLM (Pro)
+## C) Claude Max owner (integrator)
 ```
-Repo'yu clone et, CLAUDE.md ve PLAN.md oku, ben A paketindeyim. Dosyalar: backend/events.py, chat.py, mail_draft.py (stub'lar C'nin M0 push'unda gelecek; gelmediyse sözleşmeye göre kendin oluştur). OpenAI API kullan (model: gpt-4o-mini veya mevcut en ucuz yeterli model, JSON çıktısı zorla). extract_event: data/news_events.json'daki 4 haberde N1 relevant=True (S11, ~4 hafta), N2-N4 relevant=False olmalı; tedarikçi adlarını data/suppliers.csv'den eşle, uydurma yok. chat.answer: sadece graph/sim sonuçlarına dayan, kanıt listesi döndür. draft_email: alternatif tedarikçiye müsaitlik/fiyat/teslim isteyen kısa, profesyonel e-posta, asla gönderme. OPENAI_API_KEY yoksa şablon fallback. Sadece kendi dosyalarını değiştir; küçük commit, pull --rebase, push.
+Clone the repo. Read CLAUDE.md, PLAN.md and SPEC_C_MAX.md; I own package C. Start with M0 in the SPEC; commit+push at the end of every milestone and write a short status. Only change your own files (backend/api.py, sim.py, tests/, README.md); in other files only create the M0 stubs.
+```
+
+## A) Events + LLM (Pro)
+```
+Clone the repo, read CLAUDE.md and PLAN.md; I own package A. Files: backend/events.py, chat.py, mail_draft.py (the stubs arrive with C's M0 push; if not, create them yourself following the contract). Use the OpenAI API (model: gpt-4o-mini or the cheapest sufficient model available, force JSON output). extract_event: of the 4 items in data/news_events.json, N1 must be relevant=True (S11, ~4 weeks) and N2-N4 relevant=False; match supplier names against data/suppliers.csv, invent nothing. chat.answer: rely only on graph/sim results, return an evidence list. draft_email: a short, professional e-mail to an alternative supplier asking for availability/price/delivery; never send it. If OPENAI_API_KEY is missing, fall back to a template. Only change your own files; small commits, pull --rebase, push.
 ```
 
 ## B) Neo4j (Pro)
 ```
-Repo'yu clone et, CLAUDE.md ve PLAN.md oku, ben B paketindeyim. 1) Neo4j Aura Free kurulumu için bana adım adım yol göster, sonra load_neo4j.py'yi çalıştır ve sayıları doğrula. 2) backend/graph.py: get_graph(disrupted) sözleşmedeki şekli döndürsün; affected = bozulan tedarikçiden aşağı akıştaki düğüm/kenarlar (Cypher ile, SUPPLIES zinciri). Neo4j yoksa aynı sonucu CSV'den (networkx değil, saf python) üret. 3) Cypher sorguları: bir ürünün tüm Tier-1/2/3 tedarikçileri, bir malzemenin tek kaynaklı riski, doğrulanmamış (verified=false) bağlar. Hepsini backend/queries.cypher içinde belgele. Sadece kendi dosyalarını değiştir.
+Clone the repo, read CLAUDE.md and PLAN.md; I own package B. 1) Walk me step by step through setting up Neo4j Aura Free, then run load_neo4j.py and verify the counts. 2) backend/graph.py: get_graph(disrupted) returns the shape in the contract; affected = nodes/edges downstream of the disrupted supplier (via Cypher, along the SUPPLIES chain). Without Neo4j, produce the same result from the CSVs (plain Python, not networkx). 3) Cypher queries: all Tier-1/2/3 suppliers of a product, single-source risk of a material, unverified (verified=false) links. Document them all in backend/queries.cypher. Only change your own files.
 ```
 
 ## D) Dashboard (Pro)
 ```
-Repo'yu clone et, CLAUDE.md ve PLAN.md oku, ben D paketindeyim. app/app.py: Streamlit, backend REST API'sine (varsayılan http://localhost:8000) bağlansın; API yoksa mock JSON ile çalış. Sayfa: haber seçici (N1-N4) + "Analiz et"; yanlış alarm için nedeni göster; bağımlılık grafiği (düz çizgi=doğrulanmış, kesikli=çıkarımsal, etkilenenler kırmızı; pyvis veya graphviz); harita (suppliers lat/lon); hafta kaydırıcısı 2/4/8 ve mitigasyon açık/kapalı karşılaştırma (kayıp metre, marj €, ek maliyet); stok kapsama ve ilk kıtlık günü; alternatif tedarikçi tablosu (ready_in_days, kalifikasyon); e-posta taslakları; varsayımlar kutusu ve "tüm veri sentetiktir" uyarısı; sohbet kutusu (/chat). Temiz, sade. Sadece app/app.py değiştir.
+Clone the repo, read CLAUDE.md and PLAN.md; I own package D. app/app.py: Streamlit, connecting to the backend REST API (default http://localhost:8000); if the API is unavailable, run on mock JSON. Page: news picker (N1-N4) + "Analyze"; show the reason for a false alarm; dependency graph (solid line = verified, dashed = inferred, affected in red; pyvis or graphviz); map (suppliers lat/lon); 2/4/8 week slider and mitigation on/off comparison (lost meters, margin €, extra cost); stock coverage and first shortage day; alternative supplier table (ready_in_days, qualification); e-mail drafts; assumptions box and an "all data is synthetic" notice; chat box (/chat). Clean and simple. Only change app/app.py.
 ```

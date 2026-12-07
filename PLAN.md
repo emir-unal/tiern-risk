@@ -1,57 +1,57 @@
-# Tier-N Supply Chain Risk Intelligence: Plan (4 kişi)
+# Tier-N Supply Chain Risk Intelligence: Plan (4 people)
 
-**Tek cümle:** Haber geliyor → LLM olayı çıkarıyor → Neo4j grafiğinde Tier-3→Tier-1→fabrika→ürün izleniyor → simülasyon stok/üretim/€ etkisini hesaplıyor → alternatif tedarikçi + taslak e-posta + dashboard.
+**One sentence:** A news item arrives → an LLM extracts the event → the Neo4j graph traces Tier-3→Tier-1→plant→product → a simulation computes stock/production/€ impact → alternative suppliers + draft e-mails + dashboard.
 
-**Jüriye vurgulanacaklar (dokümandan):** (1) doğrulanmış vs. çıkarımsal bağımlılık ayrımı, (2) varsayımların açık yazılması, (3) 2 / 4 / 8 hafta senaryoları, (4) etkileşimli dashboard.
+**What to stress to the jury (from the brief):** (1) verified vs. inferred dependencies, (2) assumptions stated explicitly, (3) 2 / 4 / 8 week scenarios, (4) interactive dashboard.
 
-## Mimari
+## Architecture
 ```
-news_events.json / RSS ──► [A] Olay çıkarımı (LLM) ──► {company, material?, weeks, location}
+news_events.json / RSS ──► [A] Event extraction (LLM) ──► {company, material?, weeks, location}
                                          │
-data/*.csv ──► [B] Neo4j grafiği ◄───────┤  (load_neo4j.py)
+data/*.csv ──► [B] Neo4j graph ◄─────────┤  (load_neo4j.py)
                      │ Cypher / GraphRAG
                      ▼
-              [C] sim.py (hazır) ──► JSON sonuç ──► [D] Dashboard + sohbet + e-posta taslağı
+              [C] sim.py (ready) ──► JSON result ──► [D] Dashboard + chat + e-mail drafts
 ```
-Grafik şeması: `(Supplier|Plant)-[:SUPPLIES {material,share,lead_days,verified,evidence}]->(...)`,
+Graph schema: `(Supplier|Plant)-[:SUPPLIES {material,share,lead_days,verified,evidence}]->(...)`,
 `(Product)-[:USES]->(Material)`, `(Product)-[:MADE_AT]->(Plant)`, `(Plant)-[:HOLDS {stock_t,...}]->(Material)`, `(Supplier)-[:CAN_SUPPLY {...}]->(Material)`.
 
-## İş paylaşımı
-| Kişi | Paket | Çıktı |
+## Work split
+| Person | Package | Output |
 |---|---|---|
-| **1 (Claude Max): Entegratör** | **C: Simülasyon + API.** `sim.py` üstüne FastAPI (`/event`, `/simulate`, `/chat`), uçtan uca bağlama | çalışan backend |
-| **2 (Pro)** | **B: Neo4j.** Aura Free kaydı, `load_neo4j.py` çalıştır, Cypher sorguları (etkilenen ürünler, yol izleme), harita için koordinatlar | grafik + sorgu kütüphanesi |
-| **3 (Pro)** | **A: Olay + LLM.** Haber → yapılandırılmış olay (OpenAI), GraphRAG sohbet ("Ana polimer tedarikçisi 4 hafta teslim edemezse?"), taslak tedarikçi e-postası, Open-Meteo hava, haber filtreleme (N2/N3/N4 yanlış alarm olmamalı) | `events.py`, `chat.py`, `mail_draft.py` |
-| **4 (Pro)** | **D: Dashboard.** Streamlit (hızlı) veya React: bağımlılık grafiği (doğrulanmış=düz, çıkarımsal=kesik çizgi), harita, senaryo kaydırıcısı 2/4/8 hafta, önce/sonra (mitigasyon), € etki, demo akışı | `app.py` |
+| **1 (Claude Max): Integrator** | **C: Simulation + API.** FastAPI on top of `sim.py` (`/event`, `/simulate`, `/chat`), end-to-end wiring | working backend |
+| **2 (Pro)** | **B: Neo4j.** Aura Free sign-up, run `load_neo4j.py`, Cypher queries (affected products, path tracing), coordinates for the map | graph + query library |
+| **3 (Pro)** | **A: Events + LLM.** News → structured event (OpenAI), GraphRAG chat ("What if the main polymer supplier cannot deliver for 4 weeks?"), draft supplier e-mail, Open-Meteo weather, news filtering (N2/N3/N4 must not be false alarms) | `events.py`, `chat.py`, `mail_draft.py` |
+| **4 (Pro)** | **D: Dashboard.** Streamlit (fast) or React: dependency graph (verified = solid, inferred = dashed), map, 2/4/8 week scenario slider, before/after (mitigation), € impact, demo flow | `app.py` |
 
-OpenAI token'ları: runtime LLM çağrıları (olay çıkarımı, sohbet, e-posta). Claude: kod yazımı. Pro hesapları limite takılırsa küçük, bağımsız parçalar verin.
+OpenAI tokens: runtime LLM calls (event extraction, chat, e-mail). Claude: writing code. If Pro accounts hit limits, hand out small, independent pieces.
 
-## Zaman çizelgesi (teslim saatini organizatörden doğrulayın!)
-1. **İlk 60 dk:** herkes repoyu kurar, `python3 gen_data.py`, Neo4j yüklenir, sözleşmeler sabitlenir (sim JSON formatı aşağıda).
-2. **60–150 dk:** her paket kendi parçasını bitirir (mock verilerle bağımsız çalışabilir).
-3. **150–210 dk:** entegrasyon, uçtan uca 7 adımlı demo.
-4. **Son 60 dk:** demo provası, README, yedek video/ekran kaydı, kod dondurma.
+## Timeline (confirm the submission time with the organizers!)
+1. **First 60 min:** everyone sets up the repo, `python3 gen_data.py`, Neo4j is loaded, contracts are fixed (sim JSON format below).
+2. **60–150 min:** each package finishes its part (can work independently with mock data).
+3. **150–210 min:** integration, end-to-end 7-step demo.
+4. **Last 60 min:** demo rehearsal, README, backup video/screen recording, code freeze.
 
-## Demo akışı (dokümandaki 7 adım)
-1. Haber N1 gelir → şirket (Polyvest) ve malzeme (PE100/PP) tanınır. N2–N4 yanlış alarm olarak elenir.
-2. Grafikte Tier-3 (Rhine Crackers) → Tier-2 (Polyvest) → Tier-1 (Rhein, Baltic) → Hamm/Poznań → ürünler izlenir; **Baltic→Polyvest bağı "çıkarımsal"** diye işaretlenir.
-3. Stok kapsama: Hamm PE100 yaklaşık 8 gün tam kapsam, kısmi tedarik kaybında ~26. günde kıtlık.
-4. 4 haftalık senaryo (kaydırıcı 2/4/8).
-5. Mitigasyonsuz: ~182k m kayıp, ~394k € marj. Mitigasyonla: ~19k m, ~51k € marj + ~65k € ek maliyet (spot alım). 8 hafta: 663k m → 53k m.
-6. Alternatif: Gulf/Iberia hemen (kalifikasyon gerekmez, ama kapasite sınırlı), Adria/Egeus/AsiaPoly 30–45 gün kalifikasyon gerektirir.
-7. Taslak e-postalar (müsaitlik, fiyat, teslim) + öneri.
+## Demo flow (the 7 steps from the brief)
+1. News N1 arrives → company (Polyvest) and material (PE100/PP) are recognized. N2–N4 are rejected as false alarms.
+2. The graph traces Tier-3 (Rhine Crackers) → Tier-2 (Polyvest) → Tier-1 (Rhein, Baltic) → Hamm/Poznań → products; **the Baltic→Polyvest link is marked "inferred"**.
+3. Stock coverage: Hamm PE100 has about 8 days of full coverage; with partial supply loss, shortage starts around day 26.
+4. 4-week scenario (slider 2/4/8).
+5. Without mitigation: ~182k m lost, ~€394k margin. With mitigation: ~19k m, ~€51k margin + ~€65k extra cost (spot buying). 8 weeks: 663k m → 53k m.
+6. Alternatives: Gulf/Iberia immediately (no qualification needed, but limited capacity); Adria/Egeus/AsiaPoly need 30–45 days of qualification.
+7. Draft e-mails (availability, price, delivery) + recommendation.
 
-## Sim çıktı sözleşmesi (`sim.simulate(supplier_id, weeks, mitigate)`)
+## Sim output contract (`sim.simulate(supplier_id, weeks, mitigate)`)
 `affected_paths[]`, `inventory_coverage_days{}`, `first_shortage_day{}`, `affected_products[]`, `total_lost_meters/margin_eur/revenue_eur`, `mitigation_extra_cost_eur`, `mitigation_volumes_t{}`.
 
-## Varsayımlar (dashboard'da gösterilecek; dürüstlük puan getirir)
-Tüm veri sentetik (`gen_data.py`). Pay (share) oranları tedarik bağımlılığı olarak alınır. Gecikme = lead_days + tedarikçinin buffer_days toplamı. Alternatif kapasite sınırlı (sektör genelinde kıtlık). PE100/PP için yeni tedarikçide kalifikasyon süresi var. Stok yalnızca kayıp girdi kadar azalır.
+## Assumptions (shown in the dashboard; honesty earns points)
+All data is synthetic (`gen_data.py`). Share ratios are taken as supply dependency. Delay = lead_days + the supplier's buffer_days. Alternative capacity is limited (industry-wide shortage). PE100/PP need qualification time at a new supplier. Stock only decreases by the amount of lost input.
 
-## Riskler / açık sorular
-- **Organizatör hazır veri seti verirse** `data/*.csv` şemasına dönüştürüp `load_neo4j.py`'yi uyarlayın. Zaman kazandırır.
-- Teslim saati, jüri kriterleri, sunum süresi bilinmiyor → kick-off'ta sorun.
-- Neo4j Aura Free kaydı birkaç dakika sürer, erken yapın. GDELT/RSS canlı bağlantı opsiyonel; demo için `news_events.json` yeter.
-- Yedek plan: ağ sorun çıkarırsa Neo4j yerine NetworkX ile aynı sorgular (sim.py zaten grafiği bağımsız hesaplıyor).
+## Risks / open questions
+- **If the organizers provide a dataset**, convert it to the `data/*.csv` schema and adapt `load_neo4j.py`. Saves time.
+- Submission time, jury criteria and presentation length are unknown → ask at kick-off.
+- Neo4j Aura Free sign-up takes a few minutes; do it early. Live GDELT/RSS is optional; `news_events.json` is enough for the demo.
+- Fallback: if the network fails, run the same queries with NetworkX instead of Neo4j (sim.py already computes the graph independently).
 
-## Hazır olanlar
-`gen_data.py` (sentetik veri), `data/*.csv` + `news_events.json`, `sim.py` (test edildi), `load_neo4j.py` (sözdizimi kontrol edildi, Neo4j'e karşı çalıştırılmadı).
+## Already done
+`gen_data.py` (synthetic data), `data/*.csv` + `news_events.json`, `sim.py` (tested), `load_neo4j.py` (syntax checked, not yet run against Neo4j).
