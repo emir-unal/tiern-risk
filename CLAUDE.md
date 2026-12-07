@@ -28,7 +28,7 @@ Fields marked **[optional]** are not served yet: the dashboard must handle them 
 event: {                                   # always present
   relevant: bool = true                    # false -> graph, sim_* = null; lists = []; optional fields null/[]
   company_id: str|null = "S11"   company_name: str = "Polyvest Petrochemicals"
-  materials: [str] = ["M_PE100","M_PP"]    weeks: float = 4.0 (0.0 if not relevant)
+  materials: [str] = ["M_PE100","M_PP"]    weeks: float = 4.0 (0.0 if not relevant; an extracted duration over 52 is capped to 52, said in rationale + assumptions)
   confidence: float = 0.5        rationale: str = "Keyword match (no LLM): supplier 'Polyvest Petrochemicals', ..."}
 graph: {nodes: [ {id: str = "S01", name: str = "Rhein Polymer Handel", type: "supplier"|"plant"|"material"|"product",
                   tier: int|null = 1 (null for plant/material/product), lat: float|null = 50.94,
@@ -76,7 +76,8 @@ sensitivity: {weeks: float = 4.0, mitigation: false, with_inferred_meters: int =
               delta_meters: int = 60029, with_inferred_margin_eur: int = 365367, verified_only_margin_eur: int = 279581,
               delta_margin_eur: int = 85786, inferred_edges: [str] = ["S11->S02 M_PE100", "S11->S02 M_PP"]}
               # loss (no mitigation) if inferred links are real vs. only verified links exist; null if not relevant
-weather: [ {supplier_id: str, name: str, alert: str, value: float, date: str, source: "open-meteo"|"offline"|"illustrative"} ]   always present: affected suppliers only; [] if
+weather: [ {supplier_id: str, name: str, alert: str, value: float, date: str, source: "open-meteo"|"offline"|"illustrative"} ]   always present: affected suppliers and plants only
+         (supplier_id holds the site id, e.g. "S11" or "P_HAM"); [] if
          no module yet/none/error/offline/>4 s; item = a weather.site_alerts item + supplier_id, name. *(illustrative: {"S11","Polyvest Petrochemicals","heavy snow",25.0,"2026-12-09"})*
 prices:  [ {material: str, price_eur_t: float, change_pct: float, alert: str} ]   always present: affected materials only; [] if no module yet/none/error/offline/>4 s
          *(illustrative: {"M_PE100", 1265.0, 5.4, "PE100 +5.4% in 4 weeks"})*
