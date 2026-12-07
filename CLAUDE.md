@@ -86,6 +86,8 @@ recommendation: str|null = "Order from Gulf Polymers Trading (S08): 297 t PE100 
                 for €62,754 extra purchasing cost; remaining shortage: Werk Hamm PE100 granulate from day 38."
                 # no LLM: tons = sim_mitigated.mitigation_volumes_t, days = alternatives.ready_in_days, € = sim totals;
                 # suppliers by ready day; flags "(needs qualification)" / "(upstream risk ...)"; null if not relevant.
+                # suppliers ready only after the outage (ready_in_days > weeks*7) are named in one tail without tons:
+                # "; later, ready only after the outage: Adria Polyolefins (S22), ... (needs qualification)" (all in full if none is in time)
                 # No production loss: "No production loss and no safety-stock breach expected ..." or, if safety stock
                 # is breached, the top-up order and its cost (or "watch stock levels" when no alternative exists)
 ```

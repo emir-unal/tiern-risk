@@ -121,6 +121,11 @@ class N1Polyvest(unittest.TestCase):
                                     no["total_lost_margin_eur"] - mit["total_lost_margin_eur"])}
         self.assertLessEqual(nums, known)
 
+    def test_suppliers_ready_after_the_outage_named_briefly(self):
+        rec = analyze(feed_id="F01", weeks=6)["recommendation"]  # Rhine Crackers, 6 weeks = 42 days
+        self.assertIn("; Iberia Resins (S09): 300 t PE100, ready in 10 days; later, ready only after the outage: "
+                      "Adria Polyolefins (S22), Egeus Polymers (S23), AsiaPoly Export (S10) (needs qualification). ", rec)
+
     def test_extracted_duration_capped_at_52_weeks(self):
         r = analyze(text="Fire at Polyvest Petrochemicals: Antwerp plant shut down for 2000 weeks")
         self.assertEqual((r["event"]["weeks"], r["sim_no_mitigation"]["weeks"], r["sim_mitigated"]["weeks"]), (52.0,) * 3)
