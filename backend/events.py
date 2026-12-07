@@ -1,5 +1,5 @@
 """News text -> structured event. Owner: A.
-M0 mock: no LLM. Matches a known supplier name + a disruption keyword (A keeps this as the offline fallback).
+extract_event: A adds the LLM path here; keyword_event is the no-LLM fallback (no OPENAI_API_KEY, timeout, error).
 """
 import csv
 import os
@@ -15,31 +15,44 @@ with open(os.path.join(D, "supply_edges.csv")) as f:
         OUT_MATS[r["src"]].add(r["material"])
 
 DISRUPTION = re.compile(r"\b(halt\w*|shut\w*|fire|explosion|outage|force majeure|fault|stoppage|closure|insolven\w*)\b", re.I)
-WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "eight": 8, "ten": 10, "twelve": 12}
-WEEKS = re.compile(r"\b(\d+(?:\.\d+)?|" + "|".join(WORDS) + r")\s+weeks?\b", re.I)
-DEFAULT_WEEKS = 4.0
+WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "ten": 10, "twelve": 12}
+NUM = r"(\d+(?:\.\d+)?|" + "|".join(WORDS) + r")"
+WEEKS = re.compile(r"\b" + NUM + r"[\s-]+weeks?\b", re.I)
+DAYS = re.compile(r"\b" + NUM + r"[\s-]+days?\b", re.I)
+DEFAULT_WEEKS = 4.0  # assumption when the text names no duration
+MIN_WEEKS = 1.0  # shorter outages are absorbed by supplier buffers + plant stock (assumption)
 
 
-def extract_event(text: str) -> dict:
+def _num(s):
+    return float(WORDS.get(s.lower(), s))
+
+
+def keyword_event(text: str) -> dict:
     low = text.lower()
     sup = next((s for s in SUPPLIERS if s["name"].lower() in low), None)
     kw = DISRUPTION.search(text)
-    relevant = bool(sup and kw)
-    m = WEEKS.search(text)
-    weeks = float(WORDS.get(m.group(1).lower(), m.group(1))) if m else DEFAULT_WEEKS
+    w, d = WEEKS.search(text), DAYS.search(text)
+    weeks = _num(w.group(1)) if w else _num(d.group(1)) / 7 if d else DEFAULT_WEEKS
+    relevant = bool(sup and kw and weeks >= MIN_WEEKS)
     if relevant:
-        why = f"Mock (no LLM): known supplier '{sup['name']}' and disruption keyword '{kw.group(0)}' found"
-        why += f"; outage {weeks:g} weeks" + ("" if m else " (default, not stated in text)")
+        why = f"Keyword match (no LLM): supplier '{sup['name']}', disruption '{kw.group(0)}', outage {weeks:g} weeks"
+        why += "" if (w or d) else " (default, not stated in text)"
+    elif sup and kw:
+        why = f"Keyword match (no LLM): '{sup['name']}' disruption lasts {weeks * 7:g} day(s), under {MIN_WEEKS:g} week, so buffer stock absorbs it"
     elif sup:
-        why = f"Mock (no LLM): supplier '{sup['name']}' mentioned, but no production disruption"
+        why = f"Keyword match (no LLM): '{sup['name']}' is mentioned, but no production disruption"
     else:
-        why = "Mock (no LLM): no supplier from our network is named in the text"
+        why = "Keyword match (no LLM): no supplier from our network is named in the text"
     return {
         "relevant": relevant,
         "company_id": sup["id"] if relevant else None,
         "company_name": sup["name"] if relevant else "",
         "materials": sorted(OUT_MATS[sup["id"]]) if relevant else [],
-        "weeks": weeks if relevant else 0.0,
+        "weeks": round(weeks, 2) if relevant else 0.0,
         "confidence": 0.5,
         "rationale": why,
     }
+
+
+def extract_event(text: str) -> dict:
+    return keyword_event(text)
