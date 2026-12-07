@@ -13,9 +13,9 @@ import sim  # noqa: E402
 from backend import chat, events  # noqa: E402
 
 OLD_KEYS = {"answer", "evidence", "verified_facts", "inferred_dependencies", "assumptions", "scenario"}
-NEW_KEYS = {"steps", "method", "duration_s"}
+NEW_KEYS = {"steps", "method", "duration_s", "all_facts"}
 SECTIONS = ("Verified facts", "Inferred dependencies", "Assumptions")
-OOS = "Our data does not contain that"
+OOS = ("Our data does not contain that", "Das enthalten unsere Daten nicht")  # answered in the language of the question
 
 
 def calls(*tool_calls):
@@ -57,7 +57,7 @@ class AgentLoop(unittest.TestCase):
         text = f"Polyvest feeds Rhein Polymer Handel (verified) and Baltic Compounds (inferred); without mitigation we lose {lost} margin."
         fake = FakeLLM(calls(("find_entity", {"text": "Polyvest"})),
                        calls(("simulate", {"supplier_id": "S11", "weeks": 6})), text)
-        r = run_agent("What happens if Polyvest cannot deliver for 6 weeks?", fake)
+        r = run_agent("Investigate Polyvest Petrochemicals for me.", fake)  # no outage named: the LLM picks the tools
         self.assertEqual([s["tool"] for s in r["steps"]], ["find_entity", "simulate"])
         self.assertEqual(r["steps"][1]["args"], {"supplier_id": "S11", "weeks": 6})
         self.assertEqual(r["method"], "agent")
@@ -95,7 +95,7 @@ class AgentLoop(unittest.TestCase):
                 self.assertIn("Unknown supplier_id 'S99'", tool[0]["content"])
                 return calls(("downstream", {"supplier_id": "S11"}))
             return final("Polyvest Petrochemicals feeds Werk Hamm and Werk Poznan.")
-        r = run_agent("What depends on supplier S99?", FakeLLM(llm, llm, llm, llm))
+        r = run_agent("What depends on Polyvest?", FakeLLM(llm, llm, llm, llm))
         self.assertEqual([s["summary"].startswith("error") for s in r["steps"]], [True, False])
         self.assertTrue(r["answer"].startswith("Polyvest Petrochemicals feeds"))
 
@@ -115,18 +115,21 @@ class AgentLoop(unittest.TestCase):
         self.assertNotIn("999,999", json.dumps(chat.simulate("S11", 4)["data"]))  # really not a sim figure
         fake = FakeLLM(calls(("simulate", {"supplier_id": "S11", "weeks": 4})), bad, bad)
         r = run_agent("What if Polyvest stops for 4 weeks?", fake)
-        self.assertEqual(len(fake.requests), 3)  # tool call, answer, one retry
-        self.assertIn("999,999", fake.requests[2]["messages"][-1]["content"])  # the correction note names it
+        self.assertEqual(len(fake.requests), 3)  # tool call, answer, one regeneration
+        note = fake.requests[2]["messages"][-1]["content"]
+        self.assertIn("Use only numbers from the tool results", note)
+        self.assertNotIn("999,999", note)
         self.assertNotIn("999,999", r["answer"])
-        self.assertIn("withheld", r["answer"])
-        self.assertIn("€365,367", r["answer"])  # the facts are still shown
+        self.assertNotIn("withheld", r["answer"])
+        self.assertTrue(r["answer"].startswith(chat.NEUTRAL[False]))  # a neutral answer from the facts
+        self.assertIn("€365,367", r["answer"].split("\n\n")[0])
         self.assertFalse(any("every number in it appears" in a for a in r["assumptions"]))
 
     def test_corrected_retry_is_kept(self):
         good = "Without mitigation we lose €365,367 of margin; with mitigation €39,725."
         fake = FakeLLM(calls(("simulate", {"supplier_id": "S11", "weeks": 4})), "We lose €987,654.", good)
         r = run_agent("What if Polyvest stops for 4 weeks?", fake)
-        self.assertTrue(r["answer"].startswith(good))
+        self.assertTrue(r["answer"].startswith("Polyvest Petrochemicals (S11, Tier-2, Antwerp, BE): " + good))
 
     def test_number_from_the_question_is_not_evidence(self):
         fake = FakeLLM("You would lose 123,456 m of pipe.", "You would lose 123,456 m of pipe.")
@@ -193,7 +196,7 @@ class OutOfScope(unittest.TestCase):
 
 class ResponseShape(unittest.TestCase):
     def test_old_fields_kept_and_new_fields_added_in_every_branch(self):
-        q = "What if Polyvest stops for 4 weeks?"
+        q = "What if Polyvest stops?"
         out = {
             "rules scenario": chat.answer(q),
             "rules unknown": chat.answer("How is the weather in Paris?"),
