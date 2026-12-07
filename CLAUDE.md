@@ -14,7 +14,8 @@ News event → LLM extracts company → Neo4j graph traces Tier-3→Tier-1→pla
 ## Function contracts (stubs already return mock data; replace the body, keep the signature + return shape)
 - `events.extract_event(text:str)->dict`: `{"relevant":bool,"company_id":str|None,"company_name":str,"materials":[str],"weeks":float,"confidence":float,"rationale":str}` (relevant=False for strike/snow/unrelated news). `events.keyword_event(text)` = no-LLM fallback, same shape: keep it.
 - `graph.get_graph(disrupted:list[str])->dict`: `{"nodes":[{"id","name","type":"supplier|plant|product|material","tier":int|None,"lat","lon","affected":bool}],"edges":[{"src","dst","material","share","verified":bool,"affected":bool}]}`
-- `sim.simulate(supplier_id,weeks,mitigate=True)->dict`: see sim.py docstring (already implemented)
+- `sim.simulate(supplier_id,weeks,mitigate=True)->dict`: see sim.py docstring (already implemented). Adds `stock_t_by_day: {"P_x/M_y": [float]}` (affected plant/material pairs, day 0..horizon) for the runway chart (C).
+- `events.weather_alerts()->[{"supplier_id","name","alert","value","date"}]`: Open-Meteo forecast for supplier lat/lon, thresholds as constants, cached in memory, offline → `[]` (A). REST `GET /weather` (C).
 - `mail_draft.draft_email(supplier_id:str,material_id:str,weeks:float,context:dict)->{"subject":str,"body":str}`
 - `chat.answer(question:str)->{"answer":str,"evidence":[str]}` (grounded in graph/sim results; say "unknown" if not in data)
 - REST (C): `POST /analyze {news_id|text, weeks?}` → `{event, graph, sim_no_mitigation, sim_mitigated, alternatives, emails, assumptions}`; `POST /simulate {supplier_id,weeks,mitigate}`; `POST /chat {question}`; `GET /graph?disrupted=S11`; `GET /health`; `GET /news`

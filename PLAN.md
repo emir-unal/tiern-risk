@@ -41,6 +41,23 @@ OpenAI tokens: runtime LLM calls (event extraction, chat, e-mail). Claude: writi
 6. Alternatives: Gulf/Iberia immediately (no qualification needed, but limited capacity); Adria/Egeus/AsiaPoly need 30–45 days of qualification.
 7. Draft e-mails (availability, price, delivery) + recommendation.
 
+## Next tasks (after M1)
+- **C:** `stock_t_by_day` in `sim.simulate`; `GET /weather`; merge e-mail drafts per supplier (one e-mail listing all its materials, not two to S08).
+- **A:** LLM path in `extract_event` (keep `keyword_event` as fallback), `chat.answer` grounded in sim/graph, `draft_email` via LLM with template fallback, `weather_alerts`.
+- **B:** Neo4j load + Cypher in `graph.py`, CSV fallback stays.
+- **D:** runway chart (plotly: stock per day, no mitigation vs mitigated, line at alternative arrival), weather panel, `st.cache_data` on `/analyze` so reruns don't recompute.
+
+## 3-minute pitch
+1. Problem (20 s): companies only see their direct suppliers.
+2. Pick N1: Polyvest and PE100/PP recognised; N2–N4 shown as filtered false alarms.
+3. Graph turns red; the dashed Baltic→Polyvest link is "inferred".
+4. 4 weeks: first shortage day, lost meters, € margin; runway chart no mitigation vs mitigated.
+5. Ranked alternatives (ready-in days, qualification) and RFQ drafts.
+6. Chat: "What if our main polymer granulate supplier cannot deliver for four weeks?"
+7. Assumptions panel. Close (15 s): from reactive to proactive risk management.
+
+Integration checkpoints: everything merged and running on `main` at 3:00 and 5:00; feature freeze at 6:30, bug fixes only after.
+
 ## Sim output contract (`sim.simulate(supplier_id, weeks, mitigate)`)
 `affected_paths[]`, `inventory_coverage_days{}`, `first_shortage_day{}`, `affected_products[]`, `total_lost_meters/margin_eur/revenue_eur`, `mitigation_extra_cost_eur`, `mitigation_volumes_t{}`.
 
