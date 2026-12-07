@@ -92,11 +92,12 @@ recommendation: str|null = "Order from Gulf Polymers Trading (S08): 297 t PE100 
                 # is breached, the top-up order and its cost (or "watch stock levels" when no alternative exists)
 ```
 Sources of the optional fields (A): `weather.site_alerts(lat:float, lon:float)->[{"alert":str,"value":float,"date":str}]`,
-called per affected supplier (C adds supplier_id/name); `prices.price_alerts()->[{"material","price_eur_t","change_pct","alert"}]`.
+called per affected supplier and plant (C adds supplier_id = the site id, name); `prices.price_alerts()->[{"material","price_eur_t","change_pct","alert"}]`.
 C calls both only if the module exists, in a thread pool with try/except and a 4 s budget: they can never break `/analyze`.
 Errors: unknown `news_id` or `feed_id` → 404; none of `news_id`, `feed_id`, non-blank `text` → 422; `weeks` not in (0, 52] (or NaN) → 422 (also `/simulate`); any other failure in `/analyze` → 500 `"analyze failed: <Exception>: <msg>"`. `POST /simulate` unknown `supplier_id` → 404.
 
-`GET /feed` → `news_feed.scan_feed()` (A): every item of `data/news_feed.json` (12, synthetic) through `events.extract_event`,
+`GET /feed` → `news_feed.scan_feed()` (A): every item of `data/news_feed.json` (12, synthetic) through `events.extract_event`, plus with `NEWS_LIVE=1`
+up to 10 live Google News RSS items (id "L" + 6 hex, extra fields `source`, `url`; none offline or after 4 s),
 relevant first, then confidence desc, then date desc. Scanned once per server start and mode (LLM if `OPENAI_API_KEY`, else keyword),
 then served from memory (no LLM calls on refresh). Item: `{id: "F01", date: "2026-12-07", headline: str, relevant: bool,
 supplier_id: str|null = "S16", material: str|null = "M_PE100,M_PP" (comma-separated), weeks: float = 6.0, confidence: float,
