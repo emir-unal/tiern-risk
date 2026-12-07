@@ -12,7 +12,7 @@ News event → LLM extracts company → Neo4j graph traces Tier-3→Tier-1→pla
 - `app/app.py` (Streamlit dashboard): **D**
 
 ## Function contracts (stubs already return mock data; replace the body, keep the signature + return shape)
-- `events.extract_event(text:str)->dict`: `{"relevant":bool,"company_id":str|None,"company_name":str,"materials":[str],"weeks":float,"confidence":float,"rationale":str}` (relevant=False for strike/snow/unrelated news). `events.keyword_event(text)` = no-LLM fallback, same shape: keep it.
+- `events.extract_event(text:str)->dict`: `{"relevant":bool,"company_id":str|None,"company_name":str,"location":str|None,"materials":[str],"weeks":float,"confidence":float,"rationale":str}` (relevant=False for strike/snow/unrelated news). `events.keyword_event(text)` = no-LLM fallback, same shape: keep it.
 - `graph.get_graph(disrupted:list[str])->dict`: `{"nodes":[{"id","name","type":"supplier|plant|product|material","tier":int|None,"lat","lon","affected":bool}],"edges":[{"src","dst","material","share","verified":bool,"affected":bool}]}`
 - `sim.simulate(supplier_id,weeks,mitigate=True)->dict`: see sim.py docstring (already implemented). Adds `stock_t_by_day: {"P_x/M_y": [float]}` (affected plant/material pairs, day 0..horizon) for the runway chart (C).
 - `mail_draft.draft_email(supplier_id:str,material_id:str,weeks:float,context:dict)->{"subject":str,"body":str}`
@@ -28,6 +28,7 @@ Fields marked **[optional]** are not served yet: the dashboard must handle them 
 event: {                                   # always present
   relevant: bool = true                    # false -> graph, sim_* = null; lists = []; optional fields null/[]
   company_id: str|null = "S11"   company_name: str = "Polyvest Petrochemicals"
+  location: str|null = "Antwerp"           # site named in the text (LLM), else the supplier's city (suppliers.csv); null if not relevant
   materials: [str] = ["M_PE100","M_PP"]    weeks: float = 4.0 (0.0 if not relevant; an extracted duration over 52 is capped to 52, said in rationale + assumptions)
   confidence: float = 0.5        rationale: str = "Keyword match (no LLM): supplier 'Polyvest Petrochemicals', ..."}
 graph: {nodes: [ {id: str = "S01", name: str = "Rhein Polymer Handel", type: "supplier"|"plant"|"material"|"product",

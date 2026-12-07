@@ -68,7 +68,7 @@ The REST contract (`POST /analyze` with `news_id`, `feed_id` or `text`, `/simula
 ./run.sh --offline    # same, ignoring .env: keyword extraction, CSV graph
 ./run.sh --demo-weather   # adds ONE illustrative storm alert at Polyvest (Antwerp), labelled "illustrative"; combines with --offline
 NEWS_LIVE=1 ./run.sh      # adds live Google News RSS headlines to the risk feed (off by default; --offline turns it off)
-.venv/bin/python -m unittest    # 116 tests, offline (the Neo4j parity test runs only if Aura is reachable)
+.venv/bin/python -m unittest    # 117 tests, offline (the Neo4j parity test runs only if Aura is reachable)
 ```
 Needs Python 3.11+ (macOS: `brew install python@3.12`). The first start needs internet to install the requirements; after that `--offline` runs without a network. Other ports: `API_PORT=8010 UI_PORT=8511 ./run.sh`.
 Logs: `.venv/logs/`. Manual start: `.venv/bin/uvicorn backend.api:app --port 8000` and

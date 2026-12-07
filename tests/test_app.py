@@ -54,6 +54,7 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual([t.label for t in self.at.tabs][:5],
                          ["Impact", "Alternatives & RFQ", "Evidence & assumptions", "Signals", "Ask"])
         self.assertEqual(self.at.text_input[0].value, r["emails"][0]["subject"])  # RFQ draft, first supplier
+        self.assertIn("Tier 2 · Antwerp — outage", self.page())  # event location in the event line
 
     def test_false_alarms_show_no_impact(self):
         for nid in ("N2", "N3", "N4"):
