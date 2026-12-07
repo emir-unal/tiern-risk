@@ -159,7 +159,11 @@ with st.sidebar:
     weeks = st.segmented_control("Outage scenario", WEEKS, default=4, required=True, width="stretch",
                                  format_func=lambda w: f"{w} wk")
 
-res, online = analyze(None if custom else nid, custom or None, weeks, None if custom else fid)
+try:
+    res, online = analyze(None if custom else nid, custom or None, weeks, None if custom else fid)
+except Exception as e:  # never a blank crash on stage: say what failed and keep the sidebar usable
+    st.error(f"Analysis failed for this input ({type(e).__name__}: {e}). Pick another item or the demo event.")
+    st.stop()
 ev = res["event"]
 method = ev.get("method") or ("keyword fallback" if "no LLM" in ev.get("rationale", "") else "LLM")
 
@@ -195,7 +199,9 @@ with st.container(border=True):
     elif fid:
         f = feed_by_id[fid]
         st.markdown(f"**{f['headline']}**")
-        st.caption(f"Risk feed {fid} · {f['date']} · synthetic")
+        st.caption(f"Risk feed {fid} · {f['date']} · {f.get('source') or 'synthetic'}")
+        if f.get("url"):
+            st.markdown(f"[Open the article]({f['url']})")
     else:
         n = by_id[nid]
         st.markdown(f"**{n['headline']}**  \n{n['body']}")
@@ -206,8 +212,8 @@ if scan:
     with st.expander(f"📡 Live risk feed: {len(flagged)} of {len(scan)} items flagged as supply risks"):
         df = pd.DataFrame(scan).fillna("")
         df["material"] = df["material"].str.replace("M_", "").str.replace(",", ", ")
-        st.dataframe(df, hide_index=True, column_order=(
-            "relevant", "date", "headline", "supplier_id", "material", "weeks", "confidence", "method"), column_config={
+        order = ("relevant", "date", "source", "headline", "supplier_id", "material", "weeks", "confidence", "method")
+        st.dataframe(df, hide_index=True, column_order=[c for c in order if c in df.columns], column_config={
             "relevant": st.column_config.CheckboxColumn("risk"), "supplier_id": "supplier",
             "confidence": st.column_config.NumberColumn(format="percent")})
         st.caption("Every item runs through the same event extraction as the news above. "
@@ -227,7 +233,8 @@ else:
     with st.container(border=True):  # text, not metric cards: long names wrap instead of being cut off
         st.markdown(f"#### 🚨 Disrupted supplier: {ev['company_name']} ({ev['company_id']})\n"
                     f"Materials **{', '.join(map(short, ev['materials']))}** · outage **{ev['weeks']:g} weeks** · "
-                    f"extraction confidence **{ev['confidence']:.0%}** · scenario shown: **{weeks} weeks**")
+                    + (f"location **{ev['location']}** · " if ev.get("location") else "")
+                    + f"extraction confidence **{ev['confidence']:.0%}** · scenario shown: **{weeks} weeks**")
         st.caption(ev["rationale"])
 
     k = st.columns(4)
