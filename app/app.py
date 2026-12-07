@@ -81,7 +81,7 @@ def _local(path: str, payload: dict | None):
     q = dict(parse_qsl(query))
     return {"/news": api.news, "/health": api.health, "/feed": api.feed,
             "/graph": lambda: api.graph_endpoint(q.get("disrupted", ""), q.get("materials") == "true"),
-            "/trace": lambda: api.trace_endpoint(q["product"]),
+            "/trace": lambda: api.trace_endpoint(q["product"]), "/signals": api.signals_endpoint,
             "/analyze": lambda: api.analyze(**payload), "/chat": lambda: api.chat.answer(**payload)}[path]()
 
 
@@ -116,6 +116,15 @@ def network() -> dict:
         return call("/graph?materials=true")[0]
     except Exception:
         return {"nodes": [], "edges": []}
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def watch() -> dict:
+    """Weather at every site and World Bank prices, with or without a news event; refreshed every 15 minutes."""
+    try:
+        return call("/signals")[0]
+    except Exception:  # an older API without /signals and no local fallback: the watchlist is empty
+        return {"weather": [], "market": []}
 
 
 @st.cache_data(show_spinner="Tracing the supply chain…")
@@ -632,7 +641,51 @@ def evidence() -> None:
                 st.json(sens, expanded=False)
 
 
+def hits(products: list[str]) -> str:
+    """"can hit 5 of our 7 products: PE100-110, ..." (ids from the API, counted only)."""
+    return f"Can hit {len(products)} of our {len(PRODUCTS)} products: {', '.join(products)}." if products else ""
+
+
+def watchlist() -> None:
+    """Weather and raw-material prices for the whole network, shown with or without a news event (GET /signals)."""
+    w = watch()
+    with st.container(border=True, key="panel_watchlist"):
+        title("Watchlist: weather and raw-material prices across our whole network",
+              "Checked all the time, with or without news: 7-day forecast (Open-Meteo) at every supplier and plant "
+              "site, and monthly World Bank prices of what our polymers are made from.")
+        c1, c2 = st.columns(2, gap="medium")
+        lines = []
+        for a in (x for x in w.get("weather") or [] if isinstance(x, dict) and x.get("alert")):
+            kind, _, detail = str(a["alert"]).removeprefix("ILLUSTRATIVE ").partition(": ")
+            detail = re.sub(r" on \d{4}-\d{2}-\d{2}| \(threshold [^)]*\)", "", detail)
+            role = f"Tier {a['tier']} supplier" if a.get("tier") else "our plant"
+            tag = {"illustrative": lbl("Example"), "offline": lbl("Cached forecast")}.get(a.get("source"), lbl("Forecast"))
+            effect = hits(a.get("products") or []) or "No product of ours depends on it today (alternative supplier only)."
+            lines.append(f'<li>{tag}<b>{esc(kind[:1].upper() + kind[1:])}</b> at {esc(a.get("name", ""))} ({role}), '
+                         f'{esc(day_month(a.get("date")))}<div class="note">{esc(detail)}. {esc(effect)}</div></li>')
+        c1.html('<div class="ttl">Weather</div>' + ('<ul class="rows">' + "".join(lines) + "</ul>" if lines else
+                '<p class="note">No storm, flood, heavy rain or heat warning at any of our sites in the next 7 days.</p>'))
+        units = {"$/bbl": "per barrel", "$/mmbtu": "per MMBtu (energy unit)"}
+        lines = []
+        for m in (x for x in w.get("market") or [] if isinstance(x, dict)):
+            try:
+                month = datetime.strptime(str(m.get("month")), "%Y-%m").strftime("%b %Y")
+            except ValueError:
+                month = str(m.get("month", ""))
+            price = f"${m['price']:,.2f} {units.get(m.get('unit'), m.get('unit', ''))}" if isinstance(m.get("price"), (int, float)) else ""
+            moves = [f"{c:+g}% in {n} months" for c, n in ((m.get("change_3m_pct"), 3), (m.get("change_12m_pct"), 12))
+                     if isinstance(c, (int, float))]
+            mats = [NAMES[x] for x in m.get("drives") or [] if x in NAMES]
+            effect = " ".join(x for x in ((f"Affects {and_list(mats)}." if mats else ""), hits(m.get("products") or [])) if x)
+            lines.append(f'<li>{lbl("Price jump", "amber") if m.get("alert") else ""}<b>{esc(str(m.get("commodity", "")))}</b>: '
+                         f'{esc(" · ".join(x for x in [price + (f" ({month})" if month else "")] + moves if x))}'
+                         f'<div class="note">{esc(effect)}</div></li>')
+        c2.html('<div class="ttl">Raw-material prices (World Bank, real data)</div>'
+                + ('<ul class="rows">' + "".join(lines) + "</ul>" if lines else '<p class="note">No World Bank data.</p>'))
+
+
 def signals() -> None:
+    watchlist()
     rows = lambda key: [x for x in res.get(key) or [] if isinstance(x, dict)]  # noqa: E731
     if ev["relevant"]:
         chips = []

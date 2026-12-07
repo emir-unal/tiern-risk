@@ -294,3 +294,18 @@ class Tools(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProductQuestionsOffline(unittest.TestCase):
+    def test_product_named_without_supplier_traces_its_suppliers(self):
+        from backend import graph
+        with mock.patch.dict(os.environ, {"OPENAI_API_KEY": ""}):
+            for q in ("Which suppliers does PE100-110 depend on?", "What is PE100-110 made of?"):
+                with self.subTest(q):
+                    r = chat.answer(q)
+                    self.assertFalse(r["answer"].startswith("Unknown"))
+                    self.assertIsNone(r["scenario"])
+                    names = {x["src_name"] for m in graph.trace("PE100-110")["materials"] for x in m["links"]}
+                    self.assertTrue(all(n in "\n".join(r["all_facts"] + r["inferred_dependencies"]) for n in names))
+            self.assertEqual(chat.answer("What if Polyvest stops for 4 weeks, how much PE100-110 do we lose?")["scenario"],
+                             {"supplier_id": "S11", "weeks": 4.0})  # a named supplier with a disruption stays a scenario
