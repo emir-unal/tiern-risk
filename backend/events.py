@@ -54,5 +54,94 @@ def keyword_event(text: str) -> dict:
     }
 
 
+LLM_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+LLM_TIMEOUT_S = 15.0
+MIN_LLM_CONFIDENCE = 0.3  # below this the LLM's "relevant" is not trusted
+EVENT_PROMPT = """You extract supply chain disruption events from news for a plastic pipe maker.
+Return ONLY a JSON object with these keys:
+"supplier": company name as written in the text, or null
+"material": material or product affected (e.g. "PE100", "polypropylene"), or null
+"location": site or city, or null
+"event_type": one of "production_stop", "fire", "explosion", "insolvency", "strike", "weather", "logistics", "financial", "other"
+"duration_weeks": expected outage in weeks as a number, or null if the text names no duration
+"relevant": true only if the company's own production or deliveries stop or shrink for at least one week
+"confidence": 0..1
+"rationale": one short sentence
+Quarterly results, short strikes and weather warnings that last days are not relevant."""
+
+
+def llm_json(system: str, user: str) -> dict | None:
+    """One JSON-mode chat call. None without OPENAI_API_KEY; raises on network/parse errors (callers fall back)."""
+    if not os.getenv("OPENAI_API_KEY"):
+        return None
+    import json
+
+    from openai import OpenAI
+
+    client = OpenAI(timeout=LLM_TIMEOUT_S, max_retries=0)
+    r = client.chat.completions.create(
+        model=LLM_MODEL, temperature=0, response_format={"type": "json_object"},
+        messages=[{"role": "system", "content": system}, {"role": "user", "content": user}])
+    out = json.loads(r.choices[0].message.content)
+    if not isinstance(out, dict):
+        raise ValueError("LLM did not return a JSON object")
+    return out
+
+
+def match_supplier(name) -> dict | None:
+    """Map a free-text company name to a row of suppliers.csv (exact, substring, then fuzzy)."""
+    if not name:
+        return None
+    from difflib import get_close_matches
+
+    low = str(name).lower().strip()
+    names = {s["name"].lower(): s for s in SUPPLIERS}
+    if low in names:
+        return names[low]
+    hit = [s for n, s in names.items() if low in n or n in low]
+    if len(hit) == 1:
+        return hit[0]
+    close = get_close_matches(low, list(names), n=1, cutoff=0.75)
+    return names[close[0]] if close else None
+
+
+def _llm_event(text: str) -> dict | None:
+    j = llm_json(EVENT_PROMPT, text)
+    if j is None:
+        return None
+    sup = match_supplier(j.get("supplier"))
+    w = j.get("duration_weeks")
+    stated = isinstance(w, (int, float)) and not isinstance(w, bool) and w >= 0
+    weeks = float(w) if stated else DEFAULT_WEEKS
+    conf = min(max(float(j.get("confidence") or 0), 0.0), 1.0)
+    relevant = bool(j.get("relevant")) and sup is not None and weeks >= MIN_WEEKS and conf >= MIN_LLM_CONFIDENCE
+    mats = sorted(OUT_MATS[sup["id"]]) if relevant else []
+    details = ", ".join(f"{k} {j[k]}" for k in ("event_type", "location", "material") if j.get(k))
+    why = f"LLM ({LLM_MODEL}): {j.get('rationale') or ''}".strip()
+    why += f" [{details}]" if details else ""
+    if j.get("supplier") and not sup:
+        why += f" '{j['supplier']}' is not in our supplier network."
+    elif sup and weeks < MIN_WEEKS:
+        why += f" Outage {weeks * 7:g} day(s) is under {MIN_WEEKS:g} week, so buffer stock absorbs it."
+    if relevant and not stated:
+        why += f" Duration not stated: {DEFAULT_WEEKS:g} weeks assumed."
+    return {
+        "relevant": relevant,
+        "company_id": sup["id"] if relevant else None,
+        "company_name": sup["name"] if relevant else "",
+        "materials": mats,
+        "weeks": round(weeks, 2) if relevant else 0.0,
+        "confidence": round(conf, 2),
+        "rationale": why,
+    }
+
+
 def extract_event(text: str) -> dict:
-    return keyword_event(text)
+    """LLM extraction when OPENAI_API_KEY is set; keyword_event on no key, timeout or any error."""
+    try:
+        ev = _llm_event(text)
+    except Exception as e:  # network, quota, malformed JSON: the demo keeps working
+        ev = keyword_event(text)
+        ev["rationale"] += f" (LLM unavailable: {type(e).__name__})"
+        return ev
+    return ev if ev is not None else keyword_event(text)
