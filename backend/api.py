@@ -39,6 +39,7 @@ ASSUMPTIONS = [
     "Plant stock only decreases by the amount of lost input; it is not refilled after the outage.",
 ]
 
+MAX_WEEKS = 52  # longest outage the sim runs: /analyze and /simulate reject more, an extracted duration is capped
 EXT_POOL = ThreadPoolExecutor(8)  # optional sources (A's weather.py, prices.py): may be missing, fail or hang
 EXT_TIMEOUT = 4.0  # seconds for all optional sources together
 
@@ -135,11 +136,11 @@ def _optional(module: str, fn: str):
 
 
 def extras(g: dict, materials: set[str]) -> tuple[list, list]:
-    """weather alerts for affected suppliers, price alerts for affected materials. [] for any source that
+    """weather alerts for affected suppliers and plants, price alerts for affected materials. [] for any source that
     is missing, raises, returns junk or is slower than EXT_TIMEOUT: they can never break /analyze."""
     site_alerts, price_alerts = _optional("weather", "site_alerts"), _optional("prices", "price_alerts")
-    sups = [n for n in g["nodes"] if n["type"] == "supplier" and n["affected"] and n["lat"] is not None]
-    wf = [(n, EXT_POOL.submit(site_alerts, n["lat"], n["lon"])) for n in sups] if site_alerts else []
+    sites = [n for n in g["nodes"] if n["type"] in ("supplier", "plant") and n["affected"] and n["lat"] is not None]
+    wf = [(n, EXT_POOL.submit(site_alerts, n["lat"], n["lon"])) for n in sites] if site_alerts else []
     pf = EXT_POOL.submit(price_alerts) if price_alerts else None
     deadline = time.monotonic() + EXT_TIMEOUT
 
@@ -171,6 +172,11 @@ def analyze(news_id: str | None = None, text: str | None = None, weeks: float | 
     if not ev["relevant"] or sid not in SUPPLIERS:
         return out
     w = weeks if weeks is not None else ev["weeks"]
+    capped = []
+    if not w <= MAX_WEEKS:  # an extracted duration ("2000 weeks") is never checked by the endpoint; also NaN
+        capped = [f"Outage of {w:g} weeks capped at {MAX_WEEKS} weeks for the simulation."]
+        ev = dict(ev, weeks=float(MAX_WEEKS), rationale=f"{ev['rationale']} {capped[0]}")
+        w = float(MAX_WEEKS)
     no_mit = sim.simulate(sid, w, mitigate=False, data=DATA)
     g = graph.get_graph([sid], materials=True)  # material nodes: trace a product back to its materials
     hit_nodes = {n["id"] for n in g["nodes"] if n["affected"]}
@@ -188,14 +194,11 @@ def analyze(news_id: str | None = None, text: str | None = None, weeks: float | 
                 f"share {e['share']:.0%} ({e.get('evidence', 'no evidence')})"
                 for e in g["edges"] if e["affected"] and not e["verified"]]
     mit = sim.simulate(sid, w, mitigate=True, data=DATA)
-    out.update(graph=g, sim_no_mitigation=no_mit, sim_mitigated=mit, recommendation=recommendation(no_mit, mit, alts),
-               alternatives=alts, emails=emails, assumptions=ASSUMPTIONS + inferred,
+    out.update(event=ev, graph=g, sim_no_mitigation=no_mit, sim_mitigated=mit, recommendation=recommendation(no_mit, mit, alts),
+               alternatives=alts, emails=emails, assumptions=ASSUMPTIONS + capped + inferred,
                scenario_table=sim.scenario_table(sid, DATA), sensitivity=sim.sensitivity(sid, w, DATA),
                weather=weather, prices=prices)
     return out
-
-
-MAX_WEEKS = 52
 
 
 def check_weeks(weeks: float | None):

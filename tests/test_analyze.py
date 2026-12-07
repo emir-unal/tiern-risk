@@ -121,6 +121,15 @@ class N1Polyvest(unittest.TestCase):
                                     no["total_lost_margin_eur"] - mit["total_lost_margin_eur"])}
         self.assertLessEqual(nums, known)
 
+    def test_extracted_duration_capped_at_52_weeks(self):
+        r = analyze(text="Fire at Polyvest Petrochemicals: Antwerp plant shut down for 2000 weeks")
+        self.assertEqual((r["event"]["weeks"], r["sim_no_mitigation"]["weeks"], r["sim_mitigated"]["weeks"]), (52.0,) * 3)
+        self.assertEqual(r["sensitivity"]["weeks"], 52.0)
+        cap = "Outage of 2000 weeks capped at 52 weeks for the simulation."
+        self.assertIn(cap, r["assumptions"])
+        self.assertTrue(r["event"]["rationale"].endswith(cap))
+        self.assertEqual(len(r["sim_no_mitigation"]["stock_t_by_day"]["P_HAM/M_PE100"]), 52 * 7 + 61)
+
     def test_weeks_override(self):
         two, eight = analyze(news_id="N1", weeks=2), analyze(news_id="N1", weeks=8)
         self.assertLess(two["sim_no_mitigation"]["total_lost_meters"], eight["sim_no_mitigation"]["total_lost_meters"])
