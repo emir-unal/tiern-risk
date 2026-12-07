@@ -135,5 +135,54 @@ class MailDraft(unittest.TestCase):
                 self.assertEqual(self.m.draft_email("S08", "M_PE100", 4, self.CTX), t)
 
 
+class Chat(unittest.TestCase):
+    Q = "What happens if our main supplier of polymer granulate cannot deliver for four weeks?"
+    SECTIONS = ("Verified facts", "Inferred dependencies", "Assumptions")
+
+    def setUp(self):
+        from backend import chat
+        self.c = chat
+
+    def test_main_supplier_question_offline(self):
+        r = self.c.answer(self.Q)
+        self.assertEqual(r["scenario"], {"supplier_id": "S01", "weeks": 4.0})  # Rhein: 70% of Hamm PE100
+        for s in self.SECTIONS:
+            self.assertIn(s, r["answer"])
+        nomit = sim.simulate("S01", 4, mitigate=False)
+        self.assertIn(f"{nomit['total_lost_meters']:,} m", r["answer"])
+        self.assertIn(f"EUR {nomit['total_lost_margin_eur']:,}", r["answer"])
+        self.assertIn("sim.simulate('S01', 4, mitigate=False)", r["evidence"])
+        self.assertTrue(any("Polyvest" in f for f in r["verified_facts"]))  # Rhein's own upstream
+
+    def test_named_supplier_shows_inferred_links(self):
+        r = self.c.answer("What if Polyvest Petrochemicals stops for 8 weeks?")
+        self.assertEqual(r["scenario"], {"supplier_id": "S11", "weeks": 8.0})
+        self.assertTrue(r["inferred_dependencies"])
+        self.assertTrue(all("Baltic Compounds" in x for x in r["inferred_dependencies"]))
+        self.assertIn(f"{sim.simulate('S11', 8, mitigate=False)['total_lost_meters']:,} m", r["answer"])
+
+    def test_missing_duration_is_an_assumption(self):
+        r = self.c.answer("What if Rhine Crackers burns down?")
+        self.assertEqual(r["scenario"]["weeks"], 4.0)
+        self.assertTrue(any("4 weeks assumed" in a for a in r["assumptions"]))
+
+    def test_out_of_scope_is_unknown(self):
+        r = self.c.answer("How is the weather in Paris?")
+        self.assertTrue(r["answer"].startswith("Unknown"))
+        self.assertEqual(r["evidence"], [])
+
+    def test_llm_summary_rejected_if_it_invents_numbers(self):
+        with fake_llm({"answer": "Rhein outage costs EUR 999,999 margin."}):
+            self.assertFalse(self.c.answer(self.Q)["answer"].startswith("Rhein outage"))
+        lost = f"{sim.simulate('S01', 4, mitigate=False)['total_lost_meters']:,}"
+        with fake_llm({"answer": f"About {lost} m of pipe would be lost without mitigation."}):
+            self.assertTrue(self.c.answer(self.Q)["answer"].startswith("About"))
+
+    def test_llm_parses_unusual_question(self):
+        with fake_llm({"supplier": "Polyvest", "material": None, "main_supplier": False, "weeks": 6}):
+            r = self.c.answer("Our Belgian polymer source goes dark for six weeks, what now?")
+        self.assertEqual(r["scenario"], {"supplier_id": "S11", "weeks": 6.0})
+
+
 if __name__ == "__main__":
     unittest.main()
