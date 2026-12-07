@@ -141,6 +141,9 @@ with st.sidebar:
     st.divider()
     st.badge("API online" if online else "API offline · in-process", color="green" if online else "orange")
     st.badge(f"Extraction: {method}", color="blue" if method == "LLM" else "gray")
+    if (res.get("graph") or {}).get("source"):
+        neo = res["graph"]["source"] == "neo4j"
+        st.badge("Graph: Neo4j (Cypher)" if neo else "Graph: CSV fallback", color="violet" if neo else "gray")
     if res.get("weather") or res.get("prices"):
         st.subheader("External signals")
         for key, title in (("weather", "Weather"), ("prices", "Prices")):
