@@ -20,6 +20,7 @@ EDGES = _rd("supply_edges.csv")
 BOM = defaultdict(list)
 for r in _rd("bom.csv"):
     BOM[r["product"]].append(r["material"])
+RAW = {r["id"] for r in _rd("materials.csv") if r["category"] == "raw"}
 IN_MATS = defaultdict(set)
 for e in EDGES:
     IN_MATS[e["dst"]].add(e["material"])
@@ -28,13 +29,13 @@ for e in EDGES:
 def _hit(disrupted):
     """Edge indices downstream of the disrupted nodes, and node -> materials whose supply is hit.
     Same rule as sim.py: an edge carrying material m is hit if its source lost m (or, for a source
-    with no inbound m, lost any input)."""
+    with no inbound m, lost a raw-material input, e.g. a cracker losing ethylene)."""
     hit, edges, changed = defaultdict(set), set(), True
     while changed:
         changed = False
         for i, e in enumerate(EDGES):
             s, m = e["src"], e["material"]
-            if i not in edges and (s in disrupted or m in hit[s] or (m not in IN_MATS[s] and hit[s])):
+            if i not in edges and (s in disrupted or m in hit[s] or (m not in IN_MATS[s] and hit[s] & RAW)):
                 edges.add(i)
                 hit[e["dst"]].add(m)
                 changed = True
