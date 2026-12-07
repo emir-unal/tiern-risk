@@ -17,6 +17,9 @@ with open(os.path.join(D, "supply_edges.csv")) as f:
 DISRUPTION = re.compile(
     r"\b(halt\w*|shut\w*|stop\w*|fire|explosion|outage|force majeure|fault|stoppage|closure|insolven\w*|strik\w*|walkout"
     r"|flood\w*|bankrupt\w*|suspend\w*|suspension"
+    # trade restrictions and geopolitics (EN + DE): sanctions, embargo, blockade, export/import/trade bans
+    r"|sanction\w*|sanktion\w*|embargo\w*|blockade\w*|(?:export|import|trade)\s+(?:ban|restriction|control)s?"
+    r"|(?:export|ausfuhr|einfuhr|import)verbot\w*"
     # German: fire, strike, flood, standstill, stopped, closed, interrupted, failure, breakdown, bankruptcy
     r"|feuer|streik\w*|hochwasser|überschwemm\w*|stillstand\w*|stillgelegt|stilllegung"
     r"|steh\w*(?:\W+\w+){0,4}?\W+still"  # "steht (für drei Wochen) still"
@@ -28,7 +31,7 @@ DISRUPTION = re.compile(
 # describes an ongoing outage.
 ALL_CLEAR = re.compile(
     r"\b(resum\w*|restarted|restarts|restarting|drill\w*|exercise\w*|no plans|ends?\s+after|ended|back to normal"
-    r"|wieder aufgenommen|läuft wieder|laufen wieder|übung\w*)\b", re.I)
+    r"|lift(?:s|ed|ing)?|wieder aufgenommen|läuft wieder|laufen wieder|übung\w*|aufgehoben)\b", re.I)
 CLAUSES = re.compile(r"[.;!?]+\s*|,?\s+(?:and|but|however|while|und|aber|jedoch|während)\s+", re.I)
 WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
          "twelve": 12, "fourteen": 14, "a": 1, "an": 1,
@@ -101,6 +104,7 @@ def keyword_event(text: str) -> dict:
         "relevant": relevant,
         "company_id": sup["id"] if relevant else None,
         "company_name": sup["name"] if relevant else "",
+        "location": sup["city"] if relevant else None,  # the supplier's site (suppliers.csv)
         "materials": sorted(OUT_MATS[sup["id"]]) if relevant else [],
         "weeks": round(weeks, 2) if relevant else 0.0,
         "confidence": 0.5,
@@ -192,6 +196,7 @@ def _llm_event(text: str) -> dict | None:
     relevant = (bool(j.get("relevant")) and sup is not None and weeks >= MIN_WEEKS and conf >= MIN_LLM_CONFIDENCE
                 and not all_clear)
     mats = sorted(OUT_MATS[sup["id"]]) if relevant else []
+    loc = j.get("location").strip() if isinstance(j.get("location"), str) else None
     why = f"LLM ({LLM_MODEL}): {j.get('rationale') or ''}".strip()
     if all_clear and j.get("relevant"):
         why += " Overruled: all-clear / non-disruptive news (restart, drill, no plans, ...)."
@@ -205,6 +210,7 @@ def _llm_event(text: str) -> dict | None:
         "relevant": relevant,
         "company_id": sup["id"] if relevant else None,
         "company_name": sup["name"] if relevant else "",
+        "location": (loc or sup["city"]) if relevant else None,  # site named in the text, else the supplier's city
         "materials": mats,
         "weeks": round(weeks, 2) if relevant else 0.0,
         "confidence": round(conf, 2),

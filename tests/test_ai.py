@@ -16,7 +16,7 @@ import sim  # noqa: E402
 from backend import events  # noqa: E402
 
 NEWS = {n["id"]: f"{n['headline']}. {n['body']}" for n in json.load(open(os.path.join(events.D, "news_events.json")))}
-EVENT_KEYS = {"relevant", "company_id", "company_name", "materials", "weeks", "confidence", "rationale"}
+EVENT_KEYS = {"relevant", "company_id", "company_name", "location", "materials", "weeks", "confidence", "rationale"}
 
 
 def fake_llm(reply):
@@ -37,9 +37,11 @@ class ExtractEventOffline(unittest.TestCase):
     def test_n1_to_n4(self):
         ev = {nid: events.extract_event(t) for nid, t in NEWS.items()}
         self.assertEqual((ev["N1"]["company_id"], ev["N1"]["weeks"], ev["N1"]["materials"]), ("S11", 4.0, ["M_PE100", "M_PP"]))
+        self.assertEqual(ev["N1"]["location"], "Antwerp")  # the supplier's site in suppliers.csv
         for nid in ("N2", "N3", "N4"):
             self.assertFalse(ev[nid]["relevant"], nid)
             self.assertIsNone(ev[nid]["company_id"])
+            self.assertIsNone(ev[nid]["location"])
 
 
 class ExtractEventLLM(unittest.TestCase):
@@ -55,6 +57,11 @@ class ExtractEventLLM(unittest.TestCase):
         self.assertEqual(ev["confidence"], 0.9)
         self.assertIn("LLM", ev["rationale"])
         self.assertNotIn("[", ev["rationale"])  # no raw "[event_type ..., location ...]" tail
+
+    def test_location_from_text_else_supplier_site(self):
+        for given, expected in (("Antwerp port", "Antwerp port"), (None, "Antwerp"), ("  ", "Antwerp"), (42, "Antwerp")):
+            with self.subTest(given), fake_llm(dict(self.N1_LLM, location=given)):
+                self.assertEqual(events.extract_event(NEWS["N1"])["location"], expected)
 
     def test_fuzzy_supplier_name(self):
         with fake_llm(dict(self.N1_LLM, supplier="Polyvest Petrochemical NV")):
@@ -73,7 +80,7 @@ class ExtractEventLLM(unittest.TestCase):
                 self.assertEqual(set(ev), EVENT_KEYS)
                 self.assertFalse(ev["relevant"])
                 self.assertIsNone(ev["company_id"])
-                self.assertEqual((ev["materials"], ev["weeks"]), ([], 0.0))
+                self.assertEqual((ev["materials"], ev["weeks"], ev["location"]), ([], 0.0, None))
 
     def test_missing_duration_uses_default(self):
         with fake_llm(dict(self.N1_LLM, duration_weeks=None)):
@@ -409,6 +416,10 @@ class KeywordPhrasings(unittest.TestCase):
         ("Nordlyst Polyolefins suspends production at Stenungsund for three weeks", "S12", 3),
         ("Production suspended at Carbonex Hanau for two weeks after a fault", "S14", 2),
         ("Vinylis Chemicals hat die Produktion in Schkopau für drei Wochen eingestellt", "S13", 3),
+        ("Sanctions bar Polyvest Petrochemicals from exporting polymers to the EU for two months", "S11", 8.67),
+        ("Export ban on Polyvest Petrochemicals products after a trade dispute, six weeks", "S11", 6),
+        ("Embargo: Baltic Refinery cannot ship ethylene for three weeks", "S17", 3),
+        ("Exportverbot für Rhine Crackers, Lieferungen ruhen vier Wochen", "S16", 4),
     ]
     NOISE = [
         "Polyvesta Foods recalls yoghurt for two weeks after fire",  # look-alike name
@@ -417,6 +428,7 @@ class KeywordPhrasings(unittest.TestCase):
         "Rhine water level low, barges stop for three weeks",
         "Polyvest still produces normally despite rumours",  # English 'still' is not a standstill
         "Streik bei Polyvest Petrochemicals nach drei Tagen beendet",  # under one week
+        "New EU sanctions target steel imports for six weeks",  # no supplier of ours
     ]
 
     def test_relevant_phrasings(self):
@@ -439,6 +451,8 @@ class KeywordPhrasings(unittest.TestCase):
         "Polyvest Petrochemicals says it has no plans to stop expansion in Antwerp",
         "Polyvest Petrochemicals resumes production after short stop",
         "Polyvest Petrochemicals: Produktion nach Störung wieder aufgenommen",
+        "EU lifts sanctions on Polyvest Petrochemicals",
+        "Embargo gegen Polyvest Petrochemicals aufgehoben",
     ]
 
     def test_all_clear_news_not_relevant(self):
