@@ -209,7 +209,8 @@ else:
                 st.altair_chart(alt.Chart(df).mark_bar().encode(
                     x="weeks:O", y=alt.Y("total_lost_margin_eur:Q", title="Lost margin (€)"),
                     **({"xOffset": "scenario:N", "color": SCENARIO} if mit else {})), width="stretch")
-            show(res["scenario_table"])
+            cols = ["weeks", "mitigation", "total_lost_meters", "total_lost_margin_eur", "mitigation_extra_cost_eur"]
+            show(df[[c for c in cols if c in df.columns]] if df is not None and "weeks" in df.columns else res["scenario_table"])
     with right:
         st.subheader("Stock coverage")
         st.dataframe(pd.DataFrame([{"plant / material": k, "full cover (d)": v,
@@ -236,7 +237,7 @@ else:
     if res["emails"]:
         st.subheader("RFQ e-mail drafts (not sent)")
         names = {x["supplier_id"]: x["name"] for x in alts}
-        for i, (tab, m) in enumerate(zip(st.tabs([f"{names.get(m['supplier_id'], m['supplier_id'])} · {short(m['material'])}"
+        for i, (tab, m) in enumerate(zip(st.tabs([f"{names.get(m['supplier_id'], m['supplier_id'])} · {', '.join(map(short, m.get('materials') or [m['material']]))}"
                                                   for m in res["emails"]]), res["emails"])):
             with tab:  # keyed by content, so a new scenario replaces the draft instead of keeping stale text
                 subject = st.text_input("Subject", m["subject"], key=f"subj{i}{hash(m['subject'])}")
@@ -249,7 +250,16 @@ with st.expander("Assumptions & confidence", expanded=ev["relevant"]):
     st.markdown("\n".join(f"- {'🔸 ' if x.startswith('Inferred') else ''}{x}" for x in res["assumptions"]))
     if res.get("sensitivity"):
         st.markdown("**Sensitivity: impact with vs without inferred (unverified) links**")
-        show(res["sensitivity"])
+        sens = res["sensitivity"]
+        if {"with_inferred_margin_eur", "verified_only_margin_eur"} <= sens.keys():
+            s = st.columns(3)
+            s[0].metric("Lost margin, incl. inferred links", f"€{sens['with_inferred_margin_eur']:,}")
+            s[1].metric("Lost margin, verified links only", f"€{sens['verified_only_margin_eur']:,}")
+            s[2].metric("Depends on unverified links", f"€{sens.get('delta_margin_eur', 0):,}",
+                        f"{sens.get('delta_meters', 0):,} m", delta_color="off", delta_arrow="off")
+            st.caption("Inferred links: " + ", ".join(sens.get("inferred_edges", [])))
+        else:
+            st.json(sens, expanded=False)
 
 st.subheader("Ask about the scenario")
 for role, text, evidence in st.session_state.chat:
