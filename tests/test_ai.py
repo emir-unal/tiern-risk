@@ -4,10 +4,12 @@ the LLM and Open-Meteo are replaced by fakes. Run from the repo root: python -m 
 import json
 import os
 import unittest
+from datetime import date, timedelta
 from unittest import mock
 
 os.environ.pop("OPENAI_API_KEY", None)
 
+import sim  # noqa: E402
 from backend import events  # noqa: E402
 
 NEWS = {n["id"]: f"{n['headline']}. {n['body']}" for n in json.load(open(os.path.join(events.D, "news_events.json")))}
@@ -91,6 +93,46 @@ class ExtractEventLLM(unittest.TestCase):
             ev = events.extract_event(NEWS["N1"])
         self.assertEqual(set(ev), EVENT_KEYS)
         self.assertFalse(ev["relevant"])
+
+
+class MailDraft(unittest.TestCase):
+    CTX = {"event": {"company_id": "S11"}, "today": date(2026, 12, 7)}
+
+    def setUp(self):
+        from backend import mail_draft
+        self.m = mail_draft
+
+    def test_template_numbers_come_from_sim(self):
+        r = sim.simulate("S11", 4, mitigate=True)
+        nomit = sim.simulate("S11", 4, mitigate=False)
+        e = self.m.draft_email("S08", "M_PE100", 4, self.CTX)
+        self.assertEqual(set(e), {"subject", "body"})
+        self.assertIn(f"{r['mitigation_volumes_t']['M_PE100<-S08']:,} t", e["body"])
+        breach = min(d for k, d in nomit["first_safety_stock_breach_day"].items() if k.endswith("/M_PE100"))
+        self.assertIn(f"{date(2026, 12, 7) + timedelta(days=breach):%Y-%m-%d}", e["body"])
+        for ask in ("spot price", "fastest achievable lead time", "not an order", "Gulf Polymers Trading"):
+            self.assertIn(ask, e["body"])
+        self.assertNotIn("datasheets", e["body"])  # Gulf needs no qualification
+
+    def test_qualification_and_multi_material(self):
+        self.assertIn("datasheets", self.m.draft_email("S22", "M_PE100", 4, self.CTX)["body"])
+        e = self.m.draft_email("S08", "M_PE100,M_PP", 4, self.CTX)
+        self.assertIn("PE100 granulate", e["body"])
+        self.assertIn("PP copolymer granulate", e["body"])
+
+    def test_no_context_still_drafts(self):
+        e = self.m.draft_email("S08", "M_PE100", 2, {})
+        self.assertTrue(e["subject"] and "300 t/month" in e["body"])
+
+    def test_llm_polish_accepted_only_if_numbers_unchanged(self):
+        t = self.m.template_email("S08", "M_PE100", 4, self.CTX)
+        good = {"subject": t["subject"], "body": t["body"].replace("Dear", "Hello")}
+        bad = {"subject": t["subject"], "body": t["body"].replace("307 t", "350 t")}
+        with fake_llm(good):
+            self.assertTrue(self.m.draft_email("S08", "M_PE100", 4, self.CTX)["body"].startswith("Hello"))
+        for reply in (bad, {"subject": 1}, ValueError("x"), None):
+            with self.subTest(str(reply)[:20]), fake_llm(reply):
+                self.assertEqual(self.m.draft_email("S08", "M_PE100", 4, self.CTX), t)
 
 
 if __name__ == "__main__":
