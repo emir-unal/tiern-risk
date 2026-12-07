@@ -108,7 +108,8 @@ class MailDraft(unittest.TestCase):
         r = sim.simulate("S11", 4, mitigate=True)
         nomit = sim.simulate("S11", 4, mitigate=False)
         e = self.m.draft_email("S08", "M_PE100", 4, self.CTX)
-        self.assertEqual(set(e), {"subject", "body"})
+        self.assertEqual(set(e), {"subject", "body", "notes"})
+        self.assertEqual(e["notes"], [])  # Gulf is ready before the need date
         self.assertIn(f"{r['mitigation_volumes_t']['M_PE100<-S08']:,} t", e["body"])
         breach = min(d for k, d in nomit["first_safety_stock_breach_day"].items() if k.endswith("/M_PE100"))
         self.assertIn(f"{date(2026, 12, 7) + timedelta(days=breach):%Y-%m-%d}", e["body"])
@@ -131,6 +132,56 @@ class MailDraft(unittest.TestCase):
             with self.subTest(sup=sup, mats=mats):
                 d = self.m.draft_email(sup, mats, 4, self.CTX)
                 self.assertTrue(d["subject"] and "not an order" in d["body"])
+
+    def test_requested_dates_never_before_ready_in_days(self):
+        from backend import api
+        ctx_today = date.today()
+        for weeks in (2, 4, 8):
+            r = api.analyze("N1", weeks=weeks)
+            alts = {(a["supplier_id"], a["material"]): a["ready_in_days"] for a in r["alternatives"]}
+            for e in r["emails"]:
+                for mat in e["materials"]:
+                    name = self.m.MATERIALS[mat]["name"]
+                    line = next(x for x in e["body"].split("\n") if x.startswith(f"- {name}:"))
+                    requested = date.fromisoformat(re.findall(r"\d{4}-\d{2}-\d{2}", line)[0])
+                    with self.subTest(weeks=weeks, supplier=e["supplier_id"], material=mat):
+                        self.assertEqual(self.m.ready_in_days(e["supplier_id"], mat), alts[(e["supplier_id"], mat)])
+                        self.assertGreaterEqual(requested, ctx_today + timedelta(days=alts[(e["supplier_id"], mat)]))
+
+    def test_late_supplier_is_flagged_honestly(self):
+        nomit = sim.simulate("S11", 4, mitigate=False)
+        e = self.m.draft_email("S22", "M_PP,M_PE100", 4, self.CTX)  # Adria: 30/45 days qualification
+        self.assertIn("does not cover the gap", e["body"])
+        self.assertEqual(len(e["notes"]), 2)
+        breach = min(d for k, d in nomit["first_safety_stock_breach_day"].items() if k.endswith("/M_PE100"))
+        ready = self.m.ready_in_days("S22", "M_PE100")
+        self.assertGreater(ready, breach)
+        self.assertIn(f"{date(2026, 12, 7) + timedelta(days=ready):%Y-%m-%d}", e["body"])
+        self.assertIn(f"{date(2026, 12, 7) + timedelta(days=breach):%Y-%m-%d}", e["body"])
+
+    def test_on_time_suppliers_keep_breach_dates(self):
+        nomit = sim.simulate("S11", 4, mitigate=False)
+        for sup in ("S08", "S09"):
+            e = self.m.draft_email(sup, "M_PP,M_PE100", 4, self.CTX)
+            self.assertEqual(e["notes"], [])
+            for mat in ("M_PP", "M_PE100"):
+                breach = min(d for k, d in nomit["first_safety_stock_breach_day"].items() if k.endswith("/" + mat))
+                self.assertIn(f"delivered by {date(2026, 12, 7) + timedelta(days=breach):%Y-%m-%d}", e["body"])
+
+    def test_llm_polish_cannot_change_dates_or_drop_gap_warning(self):
+        t = self.m.template_email("S22", "M_PP,M_PE100", 4, self.CTX)
+        d = re.search(r"\d{4}-\d{2}-\d{2}", t["body"])
+        moved = t["body"][:d.start()] + "2026-12-20" + t["body"][d.end():]
+        self.assertNotEqual(moved, t["body"])
+        dropped = t["body"].replace("this does not cover the gap before that date", "fine")
+        self.assertNotEqual(dropped, t["body"])
+        for body in (moved, dropped):
+            with self.subTest(body[:0]), fake_llm({"subject": t["subject"], "body": body}):
+                self.assertEqual(self.m.draft_email("S22", "M_PP,M_PE100", 4, self.CTX), t)
+        with fake_llm({"subject": t["subject"], "body": t["body"].replace("Dear", "Hello")}):
+            polished = self.m.draft_email("S22", "M_PP,M_PE100", 4, self.CTX)
+        self.assertTrue(polished["body"].startswith("Hello"))
+        self.assertEqual(polished["notes"], t["notes"])
 
     def test_no_context_still_drafts(self):
         e = self.m.draft_email("S08", "M_PE100", 2, {})
