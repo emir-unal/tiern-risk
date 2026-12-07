@@ -156,7 +156,7 @@ class DashboardTest(unittest.TestCase):
         for m in prices.market_indicators():
             self.assertIn(f"<b>{m['commodity']}</b>: ${m['price']:,.2f}", page)
             self.assertIn(f"{m['change_12m_pct']:+g}% in 12 months", page)
-        self.assertIn('title="PE100 pressure pipe 110mm SDR11, ', page)  # Brent -> PE100/PP products (bom.csv), on hover
+        self.assertIn('<span class="tip">PE100 pressure pipe 110mm SDR11<br>', page)  # Brent -> PE100/PP products (bom.csv), on hover
         self.assertIn("can hit 5 of our 7 products", page)
 
     def test_watchlist_in_plain_words(self):
@@ -171,7 +171,7 @@ class DashboardTest(unittest.TestCase):
         text = self.text()
         self.assertIn("Heavy snow at Polyvest Petrochemicals (their supplier), 9 Dec", text)
         self.assertIn("25 cm · can hit 2 of our 7 products", text)
-        self.assertIn('title="PE100 pressure pipe 110mm SDR11, PP drain pipe 200mm"', self.page())  # names on hover
+        self.assertIn('<span class="tip">PE100 pressure pipe 110mm SDR11<br>PP drain pipe 200mm</span>', self.page())  # names on hover
         self.assertNotRegex(text, r"\b[Tt]ier \d|PE100-110|PP-DR-200")
 
     def test_false_alarms_show_no_impact(self):
