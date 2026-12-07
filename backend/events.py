@@ -18,8 +18,18 @@ DISRUPTION = re.compile(
     r"\b(halt\w*|shut\w*|stop\w*|fire|explosion|outage|force majeure|fault|stoppage|closure|insolven\w*|strik\w*|walkout"
     r"|flood\w*|bankrupt\w*|suspend\w*|suspension"
     # German: fire, strike, flood, standstill, stopped, closed, interrupted, failure, breakdown, bankruptcy
-    r"|brand|feuer|streik\w*|hochwasser|überschwemm\w*|steh\w* still|stillstand\w*|stillgelegt|stilllegung"
+    r"|feuer|streik\w*|hochwasser|überschwemm\w*|stillstand\w*|stillgelegt|stilllegung"
+    r"|steh\w*(?:\W+\w+){0,4}?\W+still"  # "steht (für drei Wochen) still"
+    # German "Brand" = fire, but English "brand" is not: only specific, case-sensitive German forms
+    r"|(?-i:Großbrand\w*|Brandschaden\w*|in Brand|Brand\s+(?:in|im|bei|auf|an)\b)"
     r"|gestoppt|eingestellt|geschlossen|unterbroch\w*|ausfall\w*|störung|havarie|konkurs)\b", re.I)
+# All-clear / non-disruptive news: an item whose disruption words only appear in such a clause is not relevant.
+# Only finished or present-tense restarts count ("resumes", "restarted"): "a restart is expected in four weeks" (N1)
+# describes an ongoing outage.
+ALL_CLEAR = re.compile(
+    r"\b(resum\w*|restarted|restarts|restarting|drill\w*|exercise\w*|no plans|ends?\s+after|ended|back to normal"
+    r"|wieder aufgenommen|läuft wieder|laufen wieder|übung\w*)\b", re.I)
+CLAUSES = re.compile(r"[.;!?]+\s*|\s+(?:but|however|while|aber|jedoch|während)\s+", re.I)
 WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
          "twelve": 12, "fourteen": 14, "a": 1, "an": 1,
          "ein": 1, "eine": 1, "einen": 1, "einem": 1, "zwei": 2, "drei": 3, "vier": 4, "fünf": 5, "sechs": 6,
@@ -57,9 +67,22 @@ def find_supplier(text: str):
         next((s for rx, s in ALIASES if rx.search(text)), None)
 
 
+def disruption(text: str):
+    """First disruption keyword outside an all-clear clause -> (match | None, all_clear: bool)."""
+    cleared = False
+    for clause in CLAUSES.split(text):
+        if ALL_CLEAR.search(clause):
+            cleared = cleared or bool(DISRUPTION.search(clause))
+            continue
+        m = DISRUPTION.search(clause)
+        if m:
+            return m, False
+    return None, cleared
+
+
 def keyword_event(text: str) -> dict:
     sup = find_supplier(text)
-    kw = DISRUPTION.search(text)
+    kw, cleared = disruption(text)
     stated = duration_weeks(text)
     weeks = stated if stated is not None else DEFAULT_WEEKS
     relevant = bool(sup and kw and weeks >= MIN_WEEKS)
@@ -68,6 +91,8 @@ def keyword_event(text: str) -> dict:
         why += "" if stated is not None else " (default, not stated in text)"
     elif sup and kw:
         why = f"Keyword match (no LLM): '{sup['name']}' disruption lasts {weeks * 7:g} day(s), under {MIN_WEEKS:g} week, so buffer stock absorbs it"
+    elif sup and cleared:
+        why = f"Keyword match (no LLM): '{sup['name']}': all-clear / non-disruptive news (restart, drill, no plans, ...)"
     elif sup:
         why = f"Keyword match (no LLM): '{sup['name']}' is mentioned, but no production disruption"
     else:
@@ -143,12 +168,17 @@ def _llm_event(text: str) -> dict | None:
     stated = isinstance(w, (int, float)) and not isinstance(w, bool) and w >= 0
     weeks = float(w) if stated else DEFAULT_WEEKS
     conf = min(max(float(j.get("confidence") or 0), 0.0), 1.0)
-    relevant = bool(j.get("relevant")) and sup is not None and weeks >= MIN_WEEKS and conf >= MIN_LLM_CONFIDENCE
+    kw, cleared = disruption(text)
+    all_clear = cleared and kw is None  # sanity guard: same all-clear rule as the keyword fallback
+    relevant = (bool(j.get("relevant")) and sup is not None and weeks >= MIN_WEEKS and conf >= MIN_LLM_CONFIDENCE
+                and not all_clear)
     mats = sorted(OUT_MATS[sup["id"]]) if relevant else []
     details = ", ".join(f"{k} {j[k]}" for k in ("event_type", "location", "material") if j.get(k))
     why = f"LLM ({LLM_MODEL}): {j.get('rationale') or ''}".strip()
     why += f" [{details}]" if details else ""
-    if j.get("supplier") and not sup:
+    if all_clear and j.get("relevant"):
+        why += " Overruled: all-clear / non-disruptive news (restart, drill, no plans, ...)."
+    elif j.get("supplier") and not sup:
         why += f" '{j['supplier']}' is not in our supplier network."
     elif sup and weeks < MIN_WEEKS:
         why += f" Outage {weeks * 7:g} day(s) is under {MIN_WEEKS:g} week, so buffer stock absorbs it."

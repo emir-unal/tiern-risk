@@ -108,7 +108,8 @@ class MailDraft(unittest.TestCase):
         r = sim.simulate("S11", 4, mitigate=True)
         nomit = sim.simulate("S11", 4, mitigate=False)
         e = self.m.draft_email("S08", "M_PE100", 4, self.CTX)
-        self.assertEqual(set(e), {"subject", "body"})
+        self.assertEqual(set(e), {"subject", "body", "notes"})
+        self.assertEqual(e["notes"], [])  # Gulf is ready before the need date
         self.assertIn(f"{r['mitigation_volumes_t']['M_PE100<-S08']:,} t", e["body"])
         breach = min(d for k, d in nomit["first_safety_stock_breach_day"].items() if k.endswith("/M_PE100"))
         self.assertIn(f"{date(2026, 12, 7) + timedelta(days=breach):%Y-%m-%d}", e["body"])
@@ -131,6 +132,56 @@ class MailDraft(unittest.TestCase):
             with self.subTest(sup=sup, mats=mats):
                 d = self.m.draft_email(sup, mats, 4, self.CTX)
                 self.assertTrue(d["subject"] and "not an order" in d["body"])
+
+    def test_requested_dates_never_before_ready_in_days(self):
+        from backend import api
+        ctx_today = date.today()
+        for weeks in (2, 4, 8):
+            r = api.analyze("N1", weeks=weeks)
+            alts = {(a["supplier_id"], a["material"]): a["ready_in_days"] for a in r["alternatives"]}
+            for e in r["emails"]:
+                for mat in e["materials"]:
+                    name = self.m.MATERIALS[mat]["name"]
+                    line = next(x for x in e["body"].split("\n") if x.startswith(f"- {name}:"))
+                    requested = date.fromisoformat(re.findall(r"\d{4}-\d{2}-\d{2}", line)[0])
+                    with self.subTest(weeks=weeks, supplier=e["supplier_id"], material=mat):
+                        self.assertEqual(self.m.ready_in_days(e["supplier_id"], mat), alts[(e["supplier_id"], mat)])
+                        self.assertGreaterEqual(requested, ctx_today + timedelta(days=alts[(e["supplier_id"], mat)]))
+
+    def test_late_supplier_is_flagged_honestly(self):
+        nomit = sim.simulate("S11", 4, mitigate=False)
+        e = self.m.draft_email("S22", "M_PP,M_PE100", 4, self.CTX)  # Adria: 30/45 days qualification
+        self.assertIn("does not cover the gap", e["body"])
+        self.assertEqual(len(e["notes"]), 2)
+        breach = min(d for k, d in nomit["first_safety_stock_breach_day"].items() if k.endswith("/M_PE100"))
+        ready = self.m.ready_in_days("S22", "M_PE100")
+        self.assertGreater(ready, breach)
+        self.assertIn(f"{date(2026, 12, 7) + timedelta(days=ready):%Y-%m-%d}", e["body"])
+        self.assertIn(f"{date(2026, 12, 7) + timedelta(days=breach):%Y-%m-%d}", e["body"])
+
+    def test_on_time_suppliers_keep_breach_dates(self):
+        nomit = sim.simulate("S11", 4, mitigate=False)
+        for sup in ("S08", "S09"):
+            e = self.m.draft_email(sup, "M_PP,M_PE100", 4, self.CTX)
+            self.assertEqual(e["notes"], [])
+            for mat in ("M_PP", "M_PE100"):
+                breach = min(d for k, d in nomit["first_safety_stock_breach_day"].items() if k.endswith("/" + mat))
+                self.assertIn(f"delivered by {date(2026, 12, 7) + timedelta(days=breach):%Y-%m-%d}", e["body"])
+
+    def test_llm_polish_cannot_change_dates_or_drop_gap_warning(self):
+        t = self.m.template_email("S22", "M_PP,M_PE100", 4, self.CTX)
+        d = re.search(r"\d{4}-\d{2}-\d{2}", t["body"])
+        moved = t["body"][:d.start()] + "2026-12-20" + t["body"][d.end():]
+        self.assertNotEqual(moved, t["body"])
+        dropped = t["body"].replace("this does not cover the gap before that date", "fine")
+        self.assertNotEqual(dropped, t["body"])
+        for body in (moved, dropped):
+            with self.subTest(body[:0]), fake_llm({"subject": t["subject"], "body": body}):
+                self.assertEqual(self.m.draft_email("S22", "M_PP,M_PE100", 4, self.CTX), t)
+        with fake_llm({"subject": t["subject"], "body": t["body"].replace("Dear", "Hello")}):
+            polished = self.m.draft_email("S22", "M_PP,M_PE100", 4, self.CTX)
+        self.assertTrue(polished["body"].startswith("Hello"))
+        self.assertEqual(polished["notes"], t["notes"])
 
     def test_no_context_still_drafts(self):
         e = self.m.draft_email("S08", "M_PE100", 2, {})
@@ -308,7 +359,7 @@ class Prices(unittest.TestCase):
     def test_series_is_12_weeks_and_labelled_illustrative(self):
         from backend import prices
         s = prices.load()
-        self.assertEqual(set(s), {"M_ETH", "M_PE100"})
+        self.assertEqual(set(s), {"M_ETH", "M_PE100", "M_PP"})
         self.assertTrue(all(len(v) == 12 for v in s.values()))
         with open(os.path.join(prices.D, "prices.csv")) as f:
             self.assertTrue(all("illustrative" in line for line in list(f)[1:]))
@@ -326,12 +377,15 @@ class Prices(unittest.TestCase):
         self.assertIn("PE100 granulate", a["M_PE100"]["alert"])
         self.assertIn("illustrative", a["M_PE100"]["alert"])
         self.assertFalse(a["M_ETH"]["alert"])
+        self.assertIn("M_PP", a)  # PP moves, but below the threshold: PE100 stays the single headline alert
+        self.assertFalse(a["M_PP"]["alert"])
+        self.assertTrue(0 < a["M_PP"]["change_pct"] < prices.ALERT_PCT)
 
     def test_n1_analyze_shows_pe100_price_alert(self):
         from backend import api, weather
         with mock.patch.object(weather.requests, "get", side_effect=weather.requests.ConnectionError("offline")),                 mock.patch.object(weather, "CACHE_FILE", os.path.join(os.path.dirname(__file__), "_no_cache.json")):
             r = api.analyze("N1")
-        self.assertEqual([(p["material"], bool(p["alert"])) for p in r["prices"]], [("M_PE100", True)])
+        self.assertEqual([(p["material"], bool(p["alert"])) for p in r["prices"]], [("M_PE100", True), ("M_PP", False)])
         self.assertEqual(r["weather"], [])  # offline, no cache
 
 
@@ -374,6 +428,44 @@ class KeywordPhrasings(unittest.TestCase):
         for text in self.NOISE:
             with self.subTest(text):
                 self.assertFalse(events.extract_event(text)["relevant"])
+
+    ALL_CLEAR_NOISE = [
+        "Polyvest Petrochemicals launches a new brand for PE100 pipe grades",  # English "brand" is not a fire
+        "Polyvest Petrochemicals launches a new brand in Europe",
+        "Polyvest Petrochemicals completes fire safety drill at its Antwerp site",
+        "Polyvest Petrochemicals says it has no plans to stop expansion in Antwerp",
+        "Polyvest Petrochemicals resumes production after short stop",
+        "Polyvest Petrochemicals: Produktion nach Störung wieder aufgenommen",
+    ]
+
+    def test_all_clear_news_not_relevant(self):
+        for text in self.ALL_CLEAR_NOISE:
+            with self.subTest(text):
+                ev = events.extract_event(text)
+                self.assertFalse(ev["relevant"])
+                self.assertEqual((ev["company_id"], ev["weeks"]), (None, 0.0))
+
+    def test_new_disruption_next_to_all_clear_still_counts(self):
+        ev = events.extract_event("Polyvest Petrochemicals resumes PP production after short stop, "
+                                  "but a fire at the PE plant shuts it for three weeks")
+        self.assertEqual((ev["relevant"], ev["company_id"], ev["weeks"]), (True, "S11", 3.0))
+
+    def test_german_fire_and_standstill_with_words_between(self):
+        for text, weeks in (("Polyvest Petrochemicals: Anlage in Antwerpen steht für drei Wochen still", 3.0),
+                            ("Großbrand bei Polyvest Petrochemicals: Anlage zwei Wochen außer Betrieb", 2.0)):
+            with self.subTest(text):
+                ev = events.extract_event(text)
+                self.assertEqual((ev["relevant"], ev["company_id"], ev["weeks"]), (True, "S11", weeks))
+
+    def test_llm_result_gets_the_same_all_clear_guard(self):
+        reply = {"supplier": "Polyvest Petrochemicals", "duration_weeks": 4, "relevant": True, "confidence": 0.9,
+                 "event_type": "production_stop", "rationale": "x"}
+        with fake_llm(reply):
+            ev = events.extract_event("Polyvest Petrochemicals resumes production after short stop")
+            n1 = events.extract_event(NEWS["N1"])  # "restart expected in four weeks" is NOT an all-clear
+        self.assertFalse(ev["relevant"])
+        self.assertIn("all-clear", ev["rationale"])
+        self.assertEqual((n1["relevant"], n1["company_id"]), (True, "S11"))
 
     def test_duration_parser(self):
         cases = {"two weeks": 2, "a month": 52 / 12, "14 days": 2, "zwei Wochen": 2, "eine Woche": 1,
