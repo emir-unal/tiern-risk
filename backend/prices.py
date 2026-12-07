@@ -1,14 +1,18 @@
 """Raw-material price alerts from data/prices.csv. Owner: A.
 The series is ILLUSTRATIVE (synthetic, not market data): 12 weekly prices for ethylene and PE100 granulate.
-price_alerts() -> [{"material", "change_pct", "alert"}]: change from the first to the last week, alert if |change| > 15%.
+price_alerts() -> [{"material", "price_eur_t", "change_pct", "alert"}]: change from the first to the last week;
+"alert" is a message if |change| > 15%, else "" (falsy).
 """
 import csv
+from datetime import date
 import os
 from collections import defaultdict
 
 D = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
 ALERT_PCT = 15.0  # flag moves above this over the series window
 SOURCE = "illustrative synthetic series (not market data)"
+with open(os.path.join(D, "materials.csv")) as f:
+    NAMES = {r["id"]: r["name"] for r in csv.DictReader(f)}
 
 
 def load() -> dict:
@@ -25,5 +29,7 @@ def price_alerts() -> list[dict]:
     for m, s in load().items():
         first, last = s[0][1], s[-1][1]
         pct = round((last - first) / first * 100, 1)
-        out.append({"material": m, "change_pct": pct, "alert": abs(pct) > ALERT_PCT})
+        weeks = (date.fromisoformat(s[-1][0]) - date.fromisoformat(s[0][0])).days // 7
+        msg = f"{NAMES.get(m, m)} {pct:+g}% in {weeks} weeks (illustrative)" if abs(pct) > ALERT_PCT else ""
+        out.append({"material": m, "price_eur_t": last, "change_pct": pct, "alert": msg})
     return sorted(out, key=lambda r: -abs(r["change_pct"]))

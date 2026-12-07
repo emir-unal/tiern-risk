@@ -267,9 +267,17 @@ class Prices(unittest.TestCase):
     def test_alerts_above_15_pct(self):
         from backend import prices
         a = {r["material"]: r for r in prices.price_alerts()}
-        self.assertTrue(all(set(r) == {"material", "change_pct", "alert"} for r in a.values()))
-        self.assertEqual((a["M_ETH"]["change_pct"], a["M_ETH"]["alert"]), (20.5, True))
-        self.assertEqual((a["M_PE100"]["change_pct"], a["M_PE100"]["alert"]), (8.3, False))
+        self.assertTrue(all(set(r) == {"material", "price_eur_t", "change_pct", "alert"} for r in a.values()))
+        self.assertEqual((a["M_ETH"]["change_pct"], a["M_ETH"]["price_eur_t"]), (20.5, 1265.0))
+        self.assertEqual(a["M_ETH"]["alert"], "Ethylene +20.5% in 11 weeks (illustrative)")
+        self.assertEqual((a["M_PE100"]["change_pct"], a["M_PE100"]["alert"]), (8.3, ""))
+
+    def test_analyze_serves_price_and_weather_fields(self):
+        from backend import api, weather
+        with mock.patch.object(weather.requests, "get", side_effect=weather.requests.ConnectionError("offline")),                 mock.patch.object(weather, "CACHE_FILE", os.path.join(os.path.dirname(__file__), "_no_cache.json")):
+            r = api.analyze("N1")
+        self.assertEqual([p["material"] for p in r["prices"]], ["M_PE100"])  # only affected materials
+        self.assertEqual(r["weather"], [])  # offline, no cache
 
 
 if __name__ == "__main__":

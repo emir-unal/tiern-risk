@@ -94,3 +94,8 @@ def alerts(lat, lon, today: date | None = None) -> tuple[str, list[dict]]:
 def get_risk(lat, lon) -> dict:
     source, a = alerts(lat, lon)
     return {"source": source, "alerts": [x["alert"] for x in a]}
+
+
+def site_alerts(lat, lon) -> list[dict]:
+    """Same check, list shape for /analyze: [{"alert": str, "value": float, "date": str}] ([] offline without cache)."""
+    return alerts(lat, lon)[1]
