@@ -419,6 +419,10 @@ class KeywordPhrasings(unittest.TestCase):
         ("Export ban on Polyvest Petrochemicals products after a trade dispute, six weeks", "S11", 6),
         ("Embargo: Baltic Refinery cannot ship ethylene for three weeks", "S17", 3),
         ("Exportverbot für Rhine Crackers, Lieferungen ruhen vier Wochen", "S16", 4),
+        ("War in the region disrupts Polyvest Petrochemicals deliveries for six weeks", "S11", 6),
+        ("Armed conflict near Baltic Refinery: no ethylene shipments for three weeks", "S17", 3),
+        ("Trade war: EU blocks Baltic Refinery ethylene exports for a month", "S17", 4.33),
+        ("Unruhen in Danzig: Baltic Refinery liefert zwei Wochen nicht", "S17", 2),
     ]
     NOISE = [
         "Polyvesta Foods recalls yoghurt for two weeks after fire",  # look-alike name
@@ -428,6 +432,7 @@ class KeywordPhrasings(unittest.TestCase):
         "Polyvest still produces normally despite rumours",  # English 'still' is not a standstill
         "Streik bei Polyvest Petrochemicals nach drei Tagen beendet",  # under one week
         "New EU sanctions target steel imports for six weeks",  # no supplier of ours
+        "Polyvest Petrochemicals wins a price war in Benelux",  # "price war" is not a disruption
     ]
 
     def test_relevant_phrasings(self):
@@ -452,7 +457,28 @@ class KeywordPhrasings(unittest.TestCase):
         "Polyvest Petrochemicals: Produktion nach Störung wieder aufgenommen",
         "EU lifts sanctions on Polyvest Petrochemicals",
         "Embargo gegen Polyvest Petrochemicals aufgehoben",
+        "Polyvest Petrochemicals: no disruption expected from new tariffs",
+        "Strike at Baltic Refinery resolved after talks",
     ]
+
+    def test_materials_named_in_the_text(self):
+        cases = {  # text -> materials; only materials the supplier delivers count, none named = all it delivers
+            "Fire at Polyvest Petrochemicals PP line, outage three weeks": ["M_PP"],
+            "Polyvest Petrochemicals: PE100 plant shut for two weeks": ["M_PE100"],
+            "Polyvest Petrochemicals halts its polyolefin site for a month": ["M_PE100", "M_PP"],
+            "Polyvest Petrochemicals halts production for a month": ["M_PE100", "M_PP"],
+            "Polyvest Petrochemicals PVC plant shut for two weeks": ["M_PE100", "M_PP"],  # it delivers no PVC
+        }
+        for text, mats in cases.items():
+            with self.subTest(text):
+                ev = events.extract_event(text)
+                self.assertEqual(ev["materials"], mats)
+                self.assertIn("materials", ev["rationale"])
+        self.assertIn("whole site", events.extract_event("Fire at Polyvest Petrochemicals PP line, 3 weeks")["rationale"])
+
+    def test_llm_material_field_is_used(self):
+        with fake_llm(dict(ExtractEventLLM.N1_LLM, material="polypropylene")):
+            self.assertEqual(events.extract_event(NEWS["N1"])["materials"], ["M_PP"])
 
     def test_all_clear_news_not_relevant(self):
         for text in self.ALL_CLEAR_NOISE:
