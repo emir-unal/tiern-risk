@@ -184,5 +184,76 @@ class Chat(unittest.TestCase):
         self.assertEqual(r["scenario"], {"supplier_id": "S11", "weeks": 6.0})
 
 
+class Weather(unittest.TestCase):
+    DAILY = {"time": ["2026-12-06", "2026-12-07", "2026-12-08"],
+             "precipitation_sum": [80.0, 31.5, 2.0], "wind_gusts_10m_max": [20.0, 30.0, 90.0],
+             "temperature_2m_max": [5.0, 36.0, 8.0]}
+
+    def setUp(self):
+        import tempfile
+
+        from backend import weather
+        self.w = weather
+        self.tmp = tempfile.TemporaryDirectory()
+        self.patches = [mock.patch.object(weather, "CACHE_FILE", os.path.join(self.tmp.name, "w.json")),
+                        mock.patch.object(weather, "_offline_until", 0.0)]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+        self.tmp.cleanup()
+
+    def online(self):
+        resp = mock.Mock(**{"json.return_value": {"daily": self.DAILY}, "raise_for_status.return_value": None})
+        return mock.patch.object(self.w.requests, "get", return_value=resp)
+
+    def offline(self):
+        return mock.patch.object(self.w.requests, "get", side_effect=self.w.requests.ConnectionError("no internet"))
+
+    def test_thresholds_and_past_days_dropped(self):
+        with self.online() as get:
+            src, a = self.w.alerts(51.2, 4.4, today=date(2026, 12, 7))
+        self.assertEqual(get.call_args.kwargs["timeout"], 3)
+        self.assertEqual(src, "open-meteo")
+        self.assertEqual([(x["date"], x["alert"].split(":")[0]) for x in a],
+                         [("2026-12-07", "Heavy rain"), ("2026-12-07", "Extreme heat"), ("2026-12-08", "Strong wind")])
+
+    def test_offline_without_cache(self):
+        with self.offline():
+            self.assertEqual(self.w.get_risk(51.2, 4.4), {"source": "offline", "alerts": []})
+
+    def test_offline_uses_cache(self):
+        with self.online():
+            self.w.get_risk(51.2, 4.4)
+        with open(self.w.CACHE_FILE) as f:
+            c = json.load(f)
+        c["51.20,4.40"]["fetched_at"] = 0  # stale: forces a network call, which fails
+        with open(self.w.CACHE_FILE, "w") as f:
+            json.dump(c, f)
+        with self.offline():
+            r = self.w.get_risk(51.2, 4.4)
+        self.assertEqual(r["source"], "offline")
+        self.assertTrue(any("Strong wind" in x for x in r["alerts"]))
+
+    def test_fresh_cache_skips_network(self):
+        with self.online():
+            self.w.get_risk(51.2, 4.4)
+        with self.offline() as get:
+            self.assertEqual(self.w.get_risk(51.2, 4.4)["source"], "open-meteo")
+        get.assert_not_called()
+
+    def test_weather_alerts_contract_offline(self):
+        with self.offline():
+            self.assertEqual(events.weather_alerts(), [])
+        self.w._offline_until = 0.0  # the failed calls tripped the offline breaker
+        self.DAILY = dict(self.DAILY, time=[str(date.today() + timedelta(days=i)) for i in range(3)])
+        with self.online():
+            rows = events.weather_alerts()
+        self.assertTrue(rows)
+        self.assertTrue(all(set(r) == {"supplier_id", "name", "alert", "value", "date"} for r in rows))
+
+
 if __name__ == "__main__":
     unittest.main()
