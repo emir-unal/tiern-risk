@@ -16,10 +16,10 @@ with open(os.path.join(D, "supply_edges.csv")) as f:
 
 DISRUPTION = re.compile(
     r"\b(halt\w*|shut\w*|stop\w*|fire|explosion|outage|force majeure|fault|stoppage|closure|insolven\w*|strik\w*|walkout"
-    r"|flood\w*|bankrupt\w*"
+    r"|flood\w*|bankrupt\w*|suspend\w*|suspension"
     # German: fire, strike, flood, standstill, stopped, closed, interrupted, failure, breakdown, bankruptcy
     r"|brand|feuer|streik\w*|hochwasser|überschwemm\w*|steh\w* still|stillstand\w*|stillgelegt|stilllegung"
-    r"|gestoppt|geschlossen|unterbroch\w*|ausfall\w*|störung|havarie|konkurs)\b", re.I)
+    r"|gestoppt|eingestellt|geschlossen|unterbroch\w*|ausfall\w*|störung|havarie|konkurs)\b", re.I)
 WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
          "twelve": 12, "fourteen": 14, "a": 1, "an": 1,
          "ein": 1, "eine": 1, "einen": 1, "einem": 1, "zwei": 2, "drei": 3, "vier": 4, "fünf": 5, "sechs": 6,
