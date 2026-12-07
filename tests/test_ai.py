@@ -359,7 +359,7 @@ class Prices(unittest.TestCase):
     def test_series_is_12_weeks_and_labelled_illustrative(self):
         from backend import prices
         s = prices.load()
-        self.assertEqual(set(s), {"M_ETH", "M_PE100"})
+        self.assertEqual(set(s), {"M_ETH", "M_PE100", "M_PP"})
         self.assertTrue(all(len(v) == 12 for v in s.values()))
         with open(os.path.join(prices.D, "prices.csv")) as f:
             self.assertTrue(all("illustrative" in line for line in list(f)[1:]))
@@ -377,12 +377,15 @@ class Prices(unittest.TestCase):
         self.assertIn("PE100 granulate", a["M_PE100"]["alert"])
         self.assertIn("illustrative", a["M_PE100"]["alert"])
         self.assertFalse(a["M_ETH"]["alert"])
+        self.assertIn("M_PP", a)  # PP moves, but below the threshold: PE100 stays the single headline alert
+        self.assertFalse(a["M_PP"]["alert"])
+        self.assertTrue(0 < a["M_PP"]["change_pct"] < prices.ALERT_PCT)
 
     def test_n1_analyze_shows_pe100_price_alert(self):
         from backend import api, weather
         with mock.patch.object(weather.requests, "get", side_effect=weather.requests.ConnectionError("offline")),                 mock.patch.object(weather, "CACHE_FILE", os.path.join(os.path.dirname(__file__), "_no_cache.json")):
             r = api.analyze("N1")
-        self.assertEqual([(p["material"], bool(p["alert"])) for p in r["prices"]], [("M_PE100", True)])
+        self.assertEqual([(p["material"], bool(p["alert"])) for p in r["prices"]], [("M_PE100", True), ("M_PP", False)])
         self.assertEqual(r["weather"], [])  # offline, no cache
 
 

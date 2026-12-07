@@ -1,5 +1,5 @@
 """Raw-material price alerts from data/prices.csv. Owner: A.
-The series is ILLUSTRATIVE (synthetic, not market data): 12 weekly prices for ethylene and PE100 granulate.
+The series is ILLUSTRATIVE (synthetic, not market data): 12 weekly prices for ethylene, PE100 granulate and PP copolymer granulate.
 price_alerts() -> [{"material", "price_eur_t", "change_pct", "alert"}]: change from the first to the last week;
 "alert" is a message if |change| > 15%, else "" (falsy).
 """
