@@ -49,7 +49,9 @@ One screen from news to action:
 - Runs **without internet and without an LLM key**: keyword extraction (English and German), template e-mails and chat,
   CSV graph instead of Neo4j, cached or empty weather.
 - Every external call has a timeout and a fallback; `/analyze` cannot fail because of them.
-- What can leave the machine, only when configured: news text and templates to OpenAI, supplier coordinates to Open-Meteo.
+- What can leave the machine, only when configured: news text, templates and chat facts to OpenAI (with a key);
+  the coordinates of affected supplier **and plant** sites to Open-Meteo (no key, no account); with `NEWS_LIVE=1`
+  (off by default) one fixed search query, without any company data, to Google News RSS.
   No ERP data is needed for the demo. Nothing is ever sent to suppliers automatically.
 
 ### 6. Business value
@@ -62,7 +64,8 @@ One screen from news to action:
 
 1. **Is this real data?**
    No. All companies, plants, volumes and prices are synthetic (`gen_data.py`), and so are the news items. The price series is
-   labelled illustrative, and so is the optional demo weather alert. The live weather forecast is real (Open-Meteo).
+   labelled illustrative, and so is the optional demo weather alert. Real: the weather forecast (Open-Meteo) and, only
+   with `NEWS_LIVE=1`, live headlines from Google News RSS.
 2. **Can the LLM invent numbers?**
    No. Numbers come only from the simulation and the data files. The LLM extracts the event and polishes text. If its text
    contains a figure that is not in the simulation output, we discard it and show the template. Tests check this.
@@ -82,8 +85,11 @@ One screen from news to action:
    are dashed, listed as assumptions, and the sensitivity check shows how much of the loss depends on them.
 7. **What are the limits?**
    One fictional company. The simulation is linear: fixed shares, no stock refill during the outage, no demand changes,
-   no price dynamics. News comes from a curated feed, not a live crawler. The keyword fallback only knows our own supplier names.
+   no price dynamics. The risk feed is mainly a curated synthetic set; the optional live feed (`NEWS_LIVE=1`, off by default:
+   up to 10 Google News RSS headlines, 4 s timeout, synthetic fallback) brings real headlines, but they name real companies
+   outside our synthetic network, so they are filtered as not relevant. The keyword fallback only knows our own supplier names.
 8. **What are the next steps?**
-   Connect a live news source (e.g. GDELT or RSS) to the same filter. Load real ERP stock and BOM data. Confirm inferred links
+   Turn the optional live news feed (`NEWS_LIVE=1`, Google News RSS today) into a continuous source with more feeds
+   (e.g. GDELT, trade press) and our real supplier names, so live items can match. Load real ERP stock and BOM data. Confirm inferred links
    with suppliers, prioritised by the sensitivity check. Add price impact to the simulation. Run continuous monitoring with alerts
    instead of on-demand analysis.
