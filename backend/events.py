@@ -146,19 +146,3 @@ def extract_event(text: str) -> dict:
         return ev
     return ev if ev is not None else keyword_event(text)
 
-
-def weather_alerts() -> list[dict]:
-    """Open-Meteo alerts for every supplier site: [{"supplier_id","name","alert","value","date"}].
-    Thresholds live in backend/weather.py. Offline: cached forecasts if any, else []."""
-    from concurrent.futures import ThreadPoolExecutor
-
-    from backend import weather
-
-    def one(s):
-        try:
-            return [{"supplier_id": s["id"], "name": s["name"], **a} for a in weather.alerts(s["lat"], s["lon"])[1]]
-        except Exception:
-            return []
-
-    with ThreadPoolExecutor(8) as pool:
-        return [a for rows in pool.map(one, SUPPLIERS) for a in rows]

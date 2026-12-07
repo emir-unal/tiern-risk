@@ -1,5 +1,6 @@
 """Weather risk at a site from the Open-Meteo forecast (free, no key). Owner: A.
-get_risk(lat, lon) -> {"source": "open-meteo" | "offline", "alerts": [str]}
+get_risk(lat, lon) -> [{"alert": str, "value": float, "date": str}]  (CLAUDE.md contract, called by api.py per supplier)
+alerts(lat, lon) -> ("open-meteo" | "offline", same list) when the source matters.
 Online: 3 s timeout, result cached in a local JSON file. Offline: the cached forecast (past days dropped), else no alerts.
 """
 import json
@@ -91,11 +92,9 @@ def alerts(lat, lon, today: date | None = None) -> tuple[str, list[dict]]:
     return source, out
 
 
-def get_risk(lat, lon) -> dict:
-    source, a = alerts(lat, lon)
-    return {"source": source, "alerts": [x["alert"] for x in a]}
-
-
-def site_alerts(lat, lon) -> list[dict]:
-    """Same check, list shape for /analyze: [{"alert": str, "value": float, "date": str}] ([] offline without cache)."""
+def get_risk(lat, lon) -> list[dict]:
+    """Threshold alerts for one site: [{"alert", "value", "date"}]; [] offline without cache."""
     return alerts(lat, lon)[1]
+
+
+site_alerts = get_risk  # earlier name, kept so either call works

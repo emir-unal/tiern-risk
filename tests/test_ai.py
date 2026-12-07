@@ -220,9 +220,19 @@ class Weather(unittest.TestCase):
         self.assertEqual([(x["date"], x["alert"].split(":")[0]) for x in a],
                          [("2026-12-07", "Heavy rain"), ("2026-12-07", "Extreme heat"), ("2026-12-08", "Strong wind")])
 
+    def test_get_risk_is_contract_list(self):
+        self.DAILY = dict(self.DAILY, time=[str(date.today() + timedelta(days=i)) for i in range(3)])
+        with self.online():
+            r = self.w.get_risk(51.2, 4.4)
+        self.assertIsInstance(r, list)
+        self.assertTrue(r)
+        self.assertTrue(all(set(x) == {"alert", "value", "date"} for x in r))
+        self.assertIs(self.w.site_alerts, self.w.get_risk)
+
     def test_offline_without_cache(self):
         with self.offline():
-            self.assertEqual(self.w.get_risk(51.2, 4.4), {"source": "offline", "alerts": []})
+            self.assertEqual(self.w.get_risk(51.2, 4.4), [])
+            self.assertEqual(self.w.alerts(51.2, 4.4), ("offline", []))
 
     def test_offline_uses_cache(self):
         with self.online():
@@ -233,26 +243,29 @@ class Weather(unittest.TestCase):
         with open(self.w.CACHE_FILE, "w") as f:
             json.dump(c, f)
         with self.offline():
-            r = self.w.get_risk(51.2, 4.4)
-        self.assertEqual(r["source"], "offline")
-        self.assertTrue(any("Strong wind" in x for x in r["alerts"]))
+            src, a = self.w.alerts(51.2, 4.4, today=date(2026, 12, 7))
+        self.assertEqual(src, "offline")
+        self.assertTrue(any("Strong wind" in x["alert"] for x in a))
 
     def test_fresh_cache_skips_network(self):
         with self.online():
             self.w.get_risk(51.2, 4.4)
         with self.offline() as get:
-            self.assertEqual(self.w.get_risk(51.2, 4.4)["source"], "open-meteo")
+            self.assertEqual(self.w.alerts(51.2, 4.4)[0], "open-meteo")
         get.assert_not_called()
 
-    def test_weather_alerts_contract_offline(self):
-        with self.offline():
-            self.assertEqual(events.weather_alerts(), [])
-        self.w._offline_until = 0.0  # the failed calls tripped the offline breaker
+    def test_analyze_serves_weather_for_affected_suppliers(self):
+        from backend import api
         self.DAILY = dict(self.DAILY, time=[str(date.today() + timedelta(days=i)) for i in range(3)])
         with self.online():
-            rows = events.weather_alerts()
-        self.assertTrue(rows)
-        self.assertTrue(all(set(r) == {"supplier_id", "name", "alert", "value", "date"} for r in rows))
+            r = api.analyze("N1")
+        self.assertTrue(r["weather"])
+        self.assertIn("S11", {x["supplier_id"] for x in r["weather"]})
+        self.assertTrue(all(set(x) == {"supplier_id", "name", "alert", "value", "date"} for x in r["weather"]))
+        with self.offline():
+            self.w._offline_until = 0.0
+            with mock.patch.object(self.w, "CACHE_FILE", os.path.join(self.tmp.name, "empty.json")):
+                self.assertEqual(api.analyze("N1")["weather"], [])
 
 
 class Prices(unittest.TestCase):
@@ -268,15 +281,15 @@ class Prices(unittest.TestCase):
         from backend import prices
         a = {r["material"]: r for r in prices.price_alerts()}
         self.assertTrue(all(set(r) == {"material", "price_eur_t", "change_pct", "alert"} for r in a.values()))
-        self.assertEqual((a["M_ETH"]["change_pct"], a["M_ETH"]["price_eur_t"]), (20.5, 1265.0))
-        self.assertEqual(a["M_ETH"]["alert"], "Ethylene +20.5% in 11 weeks (illustrative)")
-        self.assertEqual((a["M_PE100"]["change_pct"], a["M_PE100"]["alert"]), (8.3, ""))
+        self.assertEqual((a["M_PE100"]["change_pct"], a["M_PE100"]["price_eur_t"]), (20.0, 1440.0))
+        self.assertEqual(a["M_PE100"]["alert"], "PE100 granulate +20% in 11 weeks (illustrative)")
+        self.assertEqual((a["M_ETH"]["change_pct"], a["M_ETH"]["alert"]), (9.0, ""))
 
-    def test_analyze_serves_price_and_weather_fields(self):
+    def test_n1_analyze_shows_pe100_price_alert(self):
         from backend import api, weather
         with mock.patch.object(weather.requests, "get", side_effect=weather.requests.ConnectionError("offline")),                 mock.patch.object(weather, "CACHE_FILE", os.path.join(os.path.dirname(__file__), "_no_cache.json")):
             r = api.analyze("N1")
-        self.assertEqual([p["material"] for p in r["prices"]], ["M_PE100"])  # only affected materials
+        self.assertEqual([(p["material"], bool(p["alert"])) for p in r["prices"]], [("M_PE100", True)])
         self.assertEqual(r["weather"], [])  # offline, no cache
 
 
